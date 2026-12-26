@@ -19,6 +19,53 @@ app.use(express.static(path.join(__dirname,"public")));
 
 const limiter = rateLimit({windowMs:60000,limit:8,standardHeaders:"draft-8",legacyHeaders:false});
 const orderLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:"draft-8",legacyHeaders:false});
+
+async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="klein-9b",referenceData=null}) {
+  const models={
+    "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"},
+    "flux2-dev":{id:"@cf/black-forest-labs/flux-2-dev",name:"FLUX.2 Dev",kind:"multipart"},
+    "lucid-origin":{id:"@cf/leonardo/lucid-origin",name:"Leonardo Lucid Origin",kind:"json"},
+    "flux-schnell":{id:"@cf/black-forest-labs/flux-1-schnell",name:"FLUX.1 Schnell",kind:"json"}
+  };
+  if(!models[preferredModel]) throw Object.assign(new Error("AI Model ရွေးချယ်မှု မမှန်ပါ။"),{status:400});
+  const referenceMatch=typeof referenceData==="string"?referenceData.match(/^data:(image\\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/):null;
+  const order=[preferredModel,...Object.keys(models).filter(k=>k!==preferredModel)];
+  const attempts=[];
+  for(const key of order){
+    const config=models[key];
+    if(referenceMatch&&config.kind!=="multipart") continue;
+    const url="https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(accountId)+"/ai/run/"+config.id;
+    let options;
+    if(config.kind==="multipart"){
+      const form=new FormData();form.append("prompt",prompt);form.append("width","1024");form.append("height","1024");
+      if(key==="flux2-dev")form.append("steps","25");
+      if(referenceMatch)form.append("input_image_0",new Blob([Buffer.from(referenceMatch[2],"base64")],{type:referenceMatch[1]}),"customer-reference");
+      options={method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)};
+    }else{
+      const input=key==="lucid-origin"?{prompt,width:1024,height:1024,num_steps:20,guidance:4.5}:{prompt,steps:4};
+      options={method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(120000)};
+    }
+    try{
+      const response=await fetch(url,options);
+      const raw=await response.text();
+      let data;try{data=JSON.parse(raw)}catch{data=null;}
+      const imageData=data?.result?.image;
+      if(response.ok&&data?.success!==false&&typeof imageData==="string"&&imageData)return {imageData,model:config.name};
+      const errors=JSON.stringify(data?.errors||data?.messages||{}).slice(0,240);
+      console.error("Cloudflare model attempt failed",config.name,response.status,errors||raw.slice(0,160));
+      const errorCode=Array.isArray(data?.errors)?data.errors[0]?.code:null;
+      const retryable=response.status===429||response.status>=500||errorCode===3040;
+      if(response.status===401||response.status===403)throw Object.assign(new Error("Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။"),{status:response.status});
+      if(!retryable)throw Object.assign(new Error("AI Model က ပုံမထုတ်ပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"),{status:response.status});
+      attempts.push(config.name);
+    }catch(e){
+      if(e?.status)throw e;
+      console.error("Cloudflare model network failure",config.name,e?.message||e);
+      attempts.push(config.name);
+    }
+  }
+  throw Object.assign(new Error("Cloudflare အခမဲ့ Model များကို စမ်းပြီးပါပြီ။ Quota ပြည့်နေခြင်း သို့မဟုတ် ဝန်ဆောင်မှု မရနိုင်ခြင်း ဖြစ်နိုင်ပါတယ်။ နောက်မှ ပြန်စမ်းပါ။"),{status:503,attempts});
+}
 const pool = process.env.DATABASE_URL ? new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized:false },
@@ -153,15 +200,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID;
     const apiToken=process.env.CLOUDFLARE_API_TOKEN;
     if(!accountId||!apiToken) return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။ Render Environment ကို စစ်ဆေးပါ။"});
-    const models={
-      "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"},
-      "flux2-dev":{id:"@cf/black-forest-labs/flux-2-dev",name:"FLUX.2 Dev",kind:"multipart"},
-      "lucid-origin":{id:"@cf/leonardo/lucid-origin",name:"Leonardo Lucid Origin",kind:"json"},
-      "flux-schnell":{id:"@cf/black-forest-labs/flux-1-schnell",name:"FLUX.1 Schnell",kind:"json"}
-    };
     const chosen=typeof req.body?.model==="string"?req.body.model:"klein-9b";
-    const config=models[chosen];
-    if(!config) return res.status(400).json({error:"AI Model ရွေးချယ်မှု မမှန်ပါ။"});
     const code=String(req.params.code||"").slice(0,40);
     const result=await pool.query("SELECT service,details FROM pds_orders WHERE order_code=$1",[code]);
     if(!result.rowCount) return res.status(404).json({error:"Order မတွေ့ပါ။"});
@@ -173,39 +212,10 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
       brief,
       "Create a distinctive standalone logo mark with clean vector-like geometry, refined typography, balanced negative space, strong contrast and excellent legibility at small sizes. Square composition, centered logo, plain neutral background. No mockup, no watermark, no unrelated text, no contact details. Preserve the exact brand name if supplied; if complex lettering is unreliable, create a clear icon and simple wordmark."
     ].join("\n\n");
-    const url="https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(accountId)+"/ai/run/"+config.id;
-    let requestOptions;
-    if(config.kind==="multipart"){
-      const form=new FormData();
-      form.append("prompt",prompt);
-      form.append("width","1024");
-      form.append("height","1024");
-      if(chosen==="flux2-dev") form.append("steps","25");
-      requestOptions={method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)};
-    }else{
-      const input=chosen==="lucid-origin"
-        ?{prompt,width:1024,height:1024,num_steps:20,guidance:4.5}
-        :{prompt,steps:4};
-      requestOptions={method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(120000)};
-    }
-    const response=await fetch(url,requestOptions);
-    const raw=await response.text();
-    let data;
-    try{data=JSON.parse(raw)}catch{
-      console.error("Cloudflare non-JSON response",response.status,raw.slice(0,180));
-      const msg=response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် ပြည့်နေပါတယ်။ ခဏစောင့်ပြီးမှ ပြန်စမ်းပါ။":"AI ဝန်ဆောင်မှုက စာသား Error ပြန်ပို့ထားပါတယ်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။";
-      return res.status(502).json({error:msg,providerStatus:response.status});
-    }
-    if(!response.ok||data?.success===false){
-      const errorText=JSON.stringify(data?.errors||data?.messages||{}).slice(0,300);
-      console.error("Cloudflare image error",response.status,errorText);
-      const msg=response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် ပြည့်နေပါတယ်။ ခဏစောင့်ပြီးမှ ပြန်စမ်းပါ။":response.status===401||response.status===403?"Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။":"ရွေးထားတဲ့ AI Model က ပုံမထုတ်ပေးနိုင်ပါ။ နောက် Model တစ်ခု ရွေးပြီး စမ်းပါ။";
-      return res.status(502).json({error:msg,providerStatus:response.status});
-    }
-    const imageData=data?.result?.image;
-    if(typeof imageData!=="string"||!imageData) return res.status(502).json({error:"AI က ပုံမပြန်ပေးပါ။ တခြား Model ရွေးပြီး ပြန်စမ်းပါ။"});
+    const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen});
+    const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:config.name,savedForCustomer:true});
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
     const msg=e?.name==="TimeoutError"?"AI က အချိန်ကြာနေပါတယ်။ နောက်တစ်ကြိမ် ပြန်စမ်းပါ။":"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။";
@@ -219,15 +229,7 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID,apiToken=process.env.CLOUDFLARE_API_TOKEN;
     if(!accountId||!apiToken) return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။"});
-    const models={
-      "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"},
-      "flux2-dev":{id:"@cf/black-forest-labs/flux-2-dev",name:"FLUX.2 Dev",kind:"multipart"},
-      "lucid-origin":{id:"@cf/leonardo/lucid-origin",name:"Leonardo Lucid Origin",kind:"json"},
-      "flux-schnell":{id:"@cf/black-forest-labs/flux-1-schnell",name:"FLUX.1 Schnell",kind:"json"}
-    };
     const chosen=typeof req.body?.model==="string"?req.body.model:"klein-9b";
-    const config=models[chosen];
-    if(!config) return res.status(400).json({error:"AI Model ရွေးချယ်မှု မမှန်ပါ။"});
     const code=String(req.params.code||"").slice(0,40);
     const result=await pool.query("SELECT service,details,photo_data,photo_mime FROM pds_orders WHERE order_code=$1",[code]);
     if(!result.rowCount) return res.status(404).json({error:"Order မတွေ့ပါ။"});
@@ -243,28 +245,10 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
       :"Create a distinctive professional brand logo with clean vector-like geometry, refined typography, balanced negative space, strong contrast and legibility at small sizes. Centered square composition on a plain neutral background; no mockup or watermark.";
     const prompt=["Create an original "+kind+" design concept for Pyay Design Studio's customer brief:",brief,style,
       "Use any uploaded reference image only as visual guidance for subject, product or preferred style. Do not copy protected logos or add unrelated text. Text rendered inside AI images may contain errors; keep lettering minimal and verify it before delivery."].join("\n\n");
-    const url="https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(accountId)+"/ai/run/"+config.id;
-    let requestOptions;
-    if(config.kind==="multipart"){
-      const form=new FormData();form.append("prompt",prompt);form.append("width","1024");form.append("height","1024");
-      if(chosen==="flux2-dev")form.append("steps","25");
-      if(order.photo_data){
-        const match=order.photo_data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-        if(match)form.append("input_image_0",new Blob([Buffer.from(match[2],"base64")],{type:match[1]}),"customer-reference");
-      }
-      requestOptions={method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)};
-    }else{
-      if(order.photo_data)return res.status(400).json({error:"Reference ပုံပါသောအော်ဒါအတွက် FLUX.2 Klein 9B သို့မဟုတ် FLUX.2 Dev ကို ရွေးပါ။"});
-      const input=chosen==="lucid-origin"?{prompt,width:1024,height:1024,num_steps:20,guidance:4.5}:{prompt,steps:4};
-      requestOptions={method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(120000)};
-    }
-    const response=await fetch(url,requestOptions);const raw=await response.text();let data;
-    try{data=JSON.parse(raw)}catch{console.error("Cloudflare design non-JSON",response.status,raw.slice(0,180));return res.status(502).json({error:response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Provider က စာသား Error ပြန်ပို့ပါတယ်။ ခဏနောက်ပြန်စမ်းပါ။"});}
-    if(!response.ok||data?.success===false){console.error("Cloudflare design error",response.status,JSON.stringify(data?.errors||data?.messages||{}).slice(0,300));return res.status(502).json({error:response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":response.status===401||response.status===403?"Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။":"AI Model က ဒီဒီဇိုင်းကို မထုတ်ပေးနိုင်ပါ။ နောက် Model တစ်ခု ရွေးပြီး စမ်းပါ။"});}
-    const imageData=data?.result?.image;
-    if(typeof imageData!=="string"||!imageData)return res.status(502).json({error:"AI က ပုံမပြန်ပေးပါ။ နောက် Model တစ်ခု ရွေးပြီး စမ်းပါ။"});
+    const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen,referenceData:order.photo_data});
+    const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:config.name,designType:kind,savedForCustomer:true});
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
   }catch(e){console.error("Design generation failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"});}
 });
 

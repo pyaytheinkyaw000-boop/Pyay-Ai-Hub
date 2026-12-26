@@ -52,19 +52,22 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="kle
       const imageData=data?.result?.image;
       if(response.ok&&data?.success!==false&&typeof imageData==="string"&&imageData)return {imageData,model:config.name};
       const errors=JSON.stringify(data?.errors||data?.messages||{}).slice(0,240);
-      console.error("Cloudflare model attempt failed",config.name,response.status,errors||raw.slice(0,160));
+      const safeDetail=(errors||raw.slice(0,160)).replace(/Bearer\\s+[^\\s"]+/gi,"Bearer [hidden]").slice(0,240);
+      console.error("Cloudflare model attempt failed",config.name,response.status,safeDetail);
       const errorCode=Array.isArray(data?.errors)?data.errors[0]?.code:null;
       const retryable=response.status===429||response.status>=500||errorCode===3040;
-      if(response.status===401||response.status===403)throw Object.assign(new Error("Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။"),{status:response.status});
-      if(!retryable)throw Object.assign(new Error("AI Model က ပုံမထုတ်ပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"),{status:response.status});
-      attempts.push(config.name);
+      const diagnostic={model:config.name,status:response.status,code:errorCode||null,detail:safeDetail||"Provider returned no details"};
+      attempts.push(diagnostic);
+      if(response.status===401||response.status===403)throw Object.assign(new Error("Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။"),{status:response.status,attempts});
+      if(!retryable)throw Object.assign(new Error("AI Model က ပုံမထုတ်ပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"),{status:response.status,attempts});
     }catch(e){
       if(e?.status)throw e;
-      console.error("Cloudflare model network failure",config.name,e?.message||e);
-      attempts.push(config.name);
+      const detail=String(e?.message||"Network request failed").slice(0,180);
+      console.error("Cloudflare model network failure",config.name,detail);
+      attempts.push({model:config.name,status:0,code:"NETWORK",detail});
     }
   }
-  throw Object.assign(new Error("Cloudflare အခမဲ့ Model များကို စမ်းပြီးပါပြီ။ Quota ပြည့်နေခြင်း သို့မဟုတ် ဝန်ဆောင်မှု မရနိုင်ခြင်း ဖြစ်နိုင်ပါတယ်။ နောက်မှ ပြန်စမ်းပါ။"),{status:503,attempts});
+  throw Object.assign(new Error("Cloudflare Model အားလုံးကို စမ်းပြီးပါပြီ။ အောက်ပါ Model အလိုက် Error အသေးစိတ်ကို စစ်ဆေးပါ။"),{status:503,attempts});
 }
 const pool = process.env.DATABASE_URL ? new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -219,7 +222,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
     const msg=e?.name==="TimeoutError"?"AI က အချိန်ကြာနေပါတယ်။ နောက်တစ်ကြိမ် ပြန်စမ်းပါ။":"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။";
-    res.status(e?.status||500).json({error:e?.message||msg});
+    res.status(e?.status||500).json({error:e?.message||msg,modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});
   }
 });
 
@@ -249,7 +252,7 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
-  }catch(e){console.error("Design generation failed:",e?.message||e);res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။")});}
+  }catch(e){console.error("Design generation failed:",e?.message||e);res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"),modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});}
 });
 
 

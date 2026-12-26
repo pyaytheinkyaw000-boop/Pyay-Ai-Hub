@@ -77,6 +77,36 @@ function isDailyQuotaExhausted(error) {
   return attempts.length>0 && attempts.every(item=>Number(item.status)===429 && Number(item.code)===4006);
 }
 
+// Separate public fallback for text-to-image. No customer reference photos are sent.
+let pollinationsNextAllowedAt=0;
+async function runPollinationsClassic({prompt}) {
+  const now=Date.now();
+  if(now<pollinationsNextAllowedAt) {
+    const waitSeconds=Math.ceil((pollinationsNextAllowedAt-now)/1000);
+    throw Object.assign(new Error("Pollinations အခမဲ့စနစ်မှာ တစ်ပုံနှင့်တစ်ပုံကြား ၄၅ စက္ကန့် စောင့်ရပါတယ်။ "+waitSeconds+" စက္ကန့်နောက် ပြန်စမ်းပါ။"),{status:429,retryAfter:waitSeconds});
+  }
+  pollinationsNextAllowedAt=now+45000;
+  const url="https://image.pollinations.ai/prompt/"+encodeURIComponent(prompt)+"?width=768&height=768";
+  const response=await fetch(url,{method:"GET",headers:{"Accept":"image/*"},signal:AbortSignal.timeout(120000),redirect:"follow"});
+  if(!response.ok) throw Object.assign(new Error("Pollinations အခမဲ့ Image Provider က HTTP "+response.status+" ပြန်ပို့ပါတယ်။"),{status:response.status});
+  const mimeType=String(response.headers.get("content-type")||"").split(";")[0].toLowerCase();
+  if(!["image/jpeg","image/png","image/webp"].includes(mimeType)) throw Object.assign(new Error("Pollinations က ပုံဖိုင်မဟုတ်တဲ့အဖြေ ပြန်ပို့ပါတယ်။"),{status:502});
+  const bytes=Buffer.from(await response.arrayBuffer());
+  if(!bytes.length||bytes.length>10*1024*1024) throw Object.assign(new Error("Pollinations ပုံဖိုင်အရွယ်အစား မမှန်ပါ။"),{status:502});
+  return {imageData:bytes.toString("base64"),model:"Pollinations Classic · Sana (768px)",mimeType};
+}
+async function runImageWithFreeFallback({accountId,apiToken,prompt,preferredModel="klein-4b",referenceData=null}) {
+  if(accountId&&apiToken) {
+    try {
+      return await runCloudflareImage({accountId,apiToken,prompt,preferredModel,referenceData});
+    } catch(error) {
+      if(!isDailyQuotaExhausted(error)) throw error;
+      if(referenceData) throw Object.assign(new Error("Cloudflare Quota ပြည့်နေပါတယ်။ Reference ပုံလိုအပ်တဲ့အတွက် အစားထိုး Text-to-Image ကို မသုံးနိုင်ပါ။ Quota Reset ပြီးမှ ပြန် Generate လုပ်ပါ။"),{status:429,attempts:error.attempts});
+    }
+  }
+  return runPollinationsClassic({prompt});
+}
+
 function selectedStyleFromDetails(details) {
   const text=String(details||"");
   const match=text.match(/(?:^|\\n)Design Style:\\s*([^\\r\\n]{1,100})/i);
@@ -280,7 +310,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID;
     const apiToken=process.env.CLOUDFLARE_API_TOKEN;
-    if(!accountId||!apiToken) return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။ Render Environment ကို စစ်ဆေးပါ။"});
+
     const chosen=typeof req.body?.model==="string"?req.body.model:"klein-4b";
     const code=String(req.params.code||"").slice(0,40);
     const result=await pool.query("SELECT service,details FROM pds_orders WHERE order_code=$1",[code]);
@@ -295,10 +325,10 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
       selectedStyle?stylePromptGuide(selectedStyle):"",
       "Create a distinctive standalone logo mark with clean vector-like geometry, refined typography, balanced negative space, strong contrast and excellent legibility at small sizes. Square composition, centered logo, plain neutral background. No mockup, no watermark, no unrelated text, no contact details. Preserve the exact brand name if supplied; if complex lettering is unreliable, create a clear icon and simple wordmark."
     ].filter(Boolean).join("\n\n");
-    const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen});
+    const generated=await runImageWithFreeFallback({accountId,apiToken,prompt,preferredModel:chosen});
     const imageData=generated.imageData;
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/jpeg","Waiting for Review",code]);
+    res.json({ok:true,imageData,mimeType:generated.mimeType||"image/jpeg",model:generated.model,savedForCustomer:true});
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
     if(isDailyQuotaExhausted(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}
@@ -312,7 +342,7 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID,apiToken=process.env.CLOUDFLARE_API_TOKEN;
-    if(!accountId||!apiToken) return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။"});
+
     const chosen=typeof req.body?.model==="string"?req.body.model:"klein-9b";
     const code=String(req.params.code||"").slice(0,40);
     const result=await pool.query("SELECT service,details,photo_data,photo_mime FROM pds_orders WHERE order_code=$1",[code]);
@@ -331,10 +361,10 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
     const prompt=["Create an original "+kind+" design concept for Pyay Design Studio's customer brief:",brief,
       selectedStyle?stylePromptGuide(selectedStyle):"",baseStyle,
       "Use any uploaded reference image only as visual guidance for subject, product or preferred style. Do not copy protected logos or add unrelated text. Text rendered inside AI images may contain errors; keep lettering minimal and verify it before delivery."].filter(Boolean).join("\n\n");
-    const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen,referenceData:order.photo_data});
+    const generated=await runImageWithFreeFallback({accountId,apiToken,prompt,preferredModel:chosen,referenceData:order.photo_data});
     const imageData=generated.imageData;
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/jpeg","Waiting for Review",code]);
+    res.json({ok:true,imageData,mimeType:generated.mimeType||"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
   }catch(e){console.error("Design generation failed:",e?.message||e);if(isDailyQuotaExhausted(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"),modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});}
 });
 

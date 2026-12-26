@@ -18,7 +18,7 @@ fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/photo",{headers:{"
 if(!/photo editing/i.test(o.service)){
  const tools=document.createElement("section");tools.className="logo-tools";
  const title=document.createElement("b");title.textContent="AI Design Generator · "+o.service;
- const note=document.createElement("p");note.className="small";note.textContent="AI Model ကို ရွေးပြီး ဒီအော်ဒါအတွက် ဒီဇိုင်းနမူနာ ဖန်တီးပါ။ FLUX.2 Klein 4B က မြန်ဆန်ပြီး Free quota သက်သာစေပါတယ်။ Klein 9B က အသေးစိတ်ပိုကောင်းနိုင်ပြီး FLUX.2 Dev က အသေးစိတ်ဖန်တီးမှုအတွက် သင့်တော်ပါတယ်။ Model အားလုံးက Cloudflare ရဲ့ တစ်နေ့တာ Free quota ကို မျှဝေသုံးပါတယ်။ AI စာသားကို မပို့မီ စစ်ဆေးပါ။";
+ const note=document.createElement("p");note.className="small";note.textContent="AI Model ရွေးပြီး ဒီဇိုင်းဖန်တီးပါ။ Cloudflare FLUX.2 Klein 4B ကို အရင်သုံးပါမယ်။ Cloudflare နေ့စဉ် quota ကုန်သွားပြီး Reference ပုံမလိုတဲ့ Logo/Poster/Social အော်ဒါတွေမှာ Pollinations Classic (Sana, 768px) ကို အစားထိုးစမ်းပါမယ်။ Pollinations က IP တစ်ခုလျှင် ၄၅ စက္ကန့်အတွင်း တစ်ပုံသာ ထုတ်နိုင်ပြီး အချိန်/ရရှိနိုင်မှု အာမခံမရှိပါ။ Reference ပုံပါသော Design နဲ့ Photo Editing က Cloudflare quota ပြန်ရမှ လုပ်နိုင်ပါမယ်။ AI စာသားကို မပို့မီ စစ်ဆေးပါ။";
  const modelSelect=document.createElement("select");
  modelSelect.setAttribute("aria-label","AI Model ရွေးချယ်ရန်");
  [

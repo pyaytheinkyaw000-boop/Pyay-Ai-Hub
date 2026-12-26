@@ -6,22 +6,22 @@ async function load(){if(!token){$("msg").textContent="Admin password ထည့�
 if(/logo/i.test(o.service)){
  const tools=document.createElement("section");tools.className="logo-tools";
  const title=document.createElement("b");title.textContent="AI Logo Generator";
- const note=document.createElement("p");note.className="small";note.textContent="ဒီအော်ဒါရဲ့ Logo လိုအပ်ချက်ကို အသုံးပြုပြီး Gemini Nano Banana 3 နဲ့ ဖန်တီးပါမယ်။";
+ const note=document.createElement("p");note.className="small";note.textContent="ဒီအော်ဒါရဲ့ Logo လိုအပ်ချက်ကို အသုံးပြုပြီး Cloudflare FLUX.2 Klein 9B နဲ့ ဖန်တီးပါမယ်။";
  const gen=document.createElement("button");gen.type="button";gen.textContent="✨ Generate Logo";
  const status=document.createElement("div");status.className="hint";status.setAttribute("role","status");
  const preview=document.createElement("div");
  const actions=document.createElement("div");
  gen.addEventListener("click",async()=>{
    if(gen.disabled)return;
-   gen.disabled=true;gen.textContent="ဖန်တီးနေပါတယ်…";status.textContent="Gemini Nano Banana 3 က Logo နမူနာဖန်တီးနေပါတယ်။ ခဏစောင့်ပါ…";preview.replaceChildren();actions.replaceChildren();
+   gen.disabled=true;gen.textContent="ဖန်တီးနေပါတယ်…";status.textContent="Cloudflare FLUX.2 Klein 9B က Logo နမူနာဖန်တီးနေပါတယ်။ ခဏစောင့်ပါ…";preview.replaceChildren();actions.replaceChildren();
    try{
      const response=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/generate-logo",{method:"POST",headers:{"x-admin-password":token}});
      const data=await response.json();
      if(!response.ok)throw new Error(data.error||"Logo generation failed");
-     const img=document.createElement("img");img.alt="AI logo concept for order "+o.order_code;img.src="data:"+(data.mimeType||"image/png")+";base64,"+data.imageData;
+     const img=document.createElement("img");img.alt="AI logo concept for order "+o.order_code;img.src="data:"+(data.mimeType||"image/jpeg")+";base64,"+data.imageData;
      preview.replaceChildren(img);
-     const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-logo.png";link.textContent="Logo ပုံကို သိမ်းရန် ↓";actions.append(link);
-     status.textContent="Gemini Nano Banana 3 ဖြင့် Logo နမူနာ ရရှိပါပြီ။ စာလုံးပေါင်းနဲ့ ဒီဇိုင်းကို စစ်ဆေးပါ။";
+     const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-logo.jpg";link.textContent="Logo ပုံကို သိမ်းရန် ↓";actions.append(link);
+     status.textContent="Cloudflare FLUX.2 Klein 9B ဖြင့် Logo နမူနာ ရရှိပါပြီ။ စာလုံးပေါင်းနဲ့ ဒီဇိုင်းကို စစ်ဆေးပါ။";
      gen.textContent="နောက်တစ်ခု Generate လုပ်မယ်";
    }catch(e){status.textContent=e.message;gen.textContent="ပြန်စမ်းမယ်";}
    finally{gen.disabled=false;}

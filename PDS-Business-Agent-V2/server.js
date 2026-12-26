@@ -14,7 +14,7 @@ const PORT = process.env.PORT || 3000;
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 app.use(helmet({contentSecurityPolicy:false}));
-app.use(express.json({limit:"24kb"}));
+app.use(express.json({limit:"7mb"}));
 app.use(express.static(path.join(__dirname,"public")));
 
 const limiter = rateLimit({windowMs:60000,limit:8,standardHeaders:"draft-8",legacyHeaders:false});
@@ -38,11 +38,15 @@ if (pool) {
         service VARCHAR(80) NOT NULL,
         details TEXT NOT NULL,
         reference TEXT,
+        photo_data TEXT,
+        photo_mime VARCHAR(40),
         status VARCHAR(30) NOT NULL DEFAULT 'Received',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS photo_data TEXT");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS photo_mime VARCHAR(40)");
     dbReady = true;
   } catch (e) {
     dbError = e.message;
@@ -78,17 +82,21 @@ app.get("/api/health",(_req,res)=>res.json({
 app.post("/api/orders",orderLimiter,async(req,res)=>{
   try {
     if (!pool || !dbReady) return res.status(503).json({error:"Order Database မချိတ်ဆက်ရသေးပါ။ Telegram မှ တိုက်ရိုက်ဆက်သွယ်ပါ။"});
-    const {customer,service,details,reference=""}=req.body||{};
+    const {customer,service,details,reference="",photoData="",photoMime=""}=req.body||{};
     if(typeof customer!=="string"||!customer.trim()||customer.length>80||
        typeof service!=="string"||!service.trim()||service.length>80||
        typeof details!=="string"||!details.trim()||details.length>1500||
-       typeof reference!=="string"||reference.length>500) {
-      return res.status(400).json({error:"အချက်အလက်များကို ပြည့်စုံစွာ ဖြည့်ပါ။"});
+       typeof reference!=="string"||reference.length>500||
+       typeof photoData!=="string"||photoData.length>3500000||
+       typeof photoMime!=="string"||!["image/jpeg","image/png","image/webp",""].includes(photoMime)||
+       (photoData && (!photoData.startsWith("data:"+photoMime+";base64,")||!photoMime))) {
+      return res.status(400).json({error:"အချက်အလက် သို့မဟုတ် ပုံဖိုင် မမှန်ပါ။ JPEG/PNG/WEBP ပုံကို 2.5MB အောက်ဖြင့် တင်ပါ။"});
     }
+    if(/photo editing/i.test(service)&&!photoData) return res.status(400).json({error:"Photo Editing အော်ဒါအတွက် ပြင်ဆင်လိုသောပုံကို တင်ပေးပါ။"});
     const code="PDS-"+Date.now().toString(36).toUpperCase()+"-"+Math.random().toString(36).slice(2,6).toUpperCase();
     const result=await pool.query(
-      "INSERT INTO pds_orders(order_code,customer,service,details,reference) VALUES($1,$2,$3,$4,$5) RETURNING order_code,status,created_at",
-      [code,customer.trim(),service.trim(),details.trim(),reference.trim()||null]
+      "INSERT INTO pds_orders(order_code,customer,service,details,reference,photo_data,photo_mime) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING order_code,status,created_at",
+      [code,customer.trim(),service.trim(),details.trim(),reference.trim()||null,photoData||null,photoMime||null]
     );
     res.status(201).json({ok:true,order:result.rows[0]});
   } catch(e) {
@@ -179,6 +187,45 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(
     const msg=e?.name==="TimeoutError"?"AI က အချိန်ကြာနေပါတယ်။ နောက်တစ်ကြိမ် ပြန်စမ်းပါ။":"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။";
     res.status(500).json({error:msg});
   }
+});
+
+const photoEditLimiter=rateLimit({windowMs:60*60*1000,limit:2,standardHeaders:"draft-8",legacyHeaders:false,handler:(_req,res)=>res.status(429).json({error:"Photo Edit AI အသုံးပြုခွင့် တစ်နာရီအတွင်း ၂ ကြိမ် ပြည့်ပါပြီ။ နောက်တစ်နာရီမှ ပြန်စမ်းပါ။"})});
+
+app.get("/api/admin/orders/:code/photo",requireAdmin,async(req,res)=>{
+  try{
+    if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const result=await pool.query("SELECT photo_data,photo_mime FROM pds_orders WHERE order_code=$1",[String(req.params.code||"").slice(0,40)]);
+    if(!result.rowCount||!result.rows[0].photo_data)return res.status(404).json({error:"ဒီအော်ဒါမှာ ပုံမတင်ထားပါ။"});
+    res.json({ok:true,photoData:result.rows[0].photo_data,photoMime:result.rows[0].photo_mime||"image/jpeg"});
+  }catch(e){console.error("Photo read failed:",e.message);res.status(500).json({error:"ပုံဖတ်မရပါ။"});}
+});
+
+app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,photoEditLimiter,async(req,res)=>{
+  try{
+    if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const accountId=process.env.CLOUDFLARE_ACCOUNT_ID,apiToken=process.env.CLOUDFLARE_API_TOKEN;
+    if(!accountId||!apiToken)return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။"});
+    const prompt=typeof req.body?.prompt==="string"?req.body.prompt.trim():"";
+    if(!prompt||prompt.length>1200)return res.status(400).json({error:"ပြင်ဆင်လိုသည့်အချက်ကို စာလုံး ၁,၂၀၀ အတွင်း ရေးပါ။"});
+    const result=await pool.query("SELECT photo_data,photo_mime,service FROM pds_orders WHERE order_code=$1",[String(req.params.code||"").slice(0,40)]);
+    if(!result.rowCount)return res.status(404).json({error:"Order မတွေ့ပါ။"});
+    const order=result.rows[0];
+    if(!/photo editing/i.test(order.service)||!order.photo_data)return res.status(400).json({error:"Photo Editing အော်ဒါပုံ မတွေ့ပါ။"});
+    const match=order.photo_data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if(!match)return res.status(400).json({error:"မူရင်းပုံဖိုင် မမှန်ပါ။"});
+    const form=new FormData();
+    form.append("prompt","Edit the provided customer image according to these instructions while preserving the main subject and important identity/details. Make a polished, natural, high-quality edit. Do not add text or watermarks unless explicitly requested. Instructions: "+prompt);
+    form.append("input_image_0",new Blob([Buffer.from(match[2],"base64")],{type:match[1]}),"customer-image");
+    form.append("width","1024");form.append("height","1024");form.append("guidance","4");
+    const url="https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(accountId)+"/ai/run/@cf/black-forest-labs/flux-2-klein-9b";
+    const response=await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)});
+    const raw=await response.text();let data;
+    try{data=JSON.parse(raw)}catch{console.error("Photo edit non-JSON",response.status,raw.slice(0,160));return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Provider က အမှားပြန်ပို့ပါတယ်။ ခဏနောက်ပြန်စမ်းပါ။"});}
+    if(!response.ok||data?.success===false){console.error("Photo edit provider error",response.status,JSON.stringify(data?.errors||{}).slice(0,250));return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Model က ပုံပြင်မပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"});}
+    const imageData=data?.result?.image;
+    if(typeof imageData!=="string"||!imageData)return res.status(502).json({error:"AI က ပြင်ပြီးပုံ မပြန်ပေးပါ။"});
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:"FLUX.2 Klein 9B"});
+  }catch(e){console.error("Photo edit failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"Photo Edit Server အမှားဖြစ်နေပါတယ်။"});}
 });
 
 app.patch("/api/admin/orders/:code",requireAdmin,async(req,res)=>{

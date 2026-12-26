@@ -310,6 +310,19 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,photoEditLim
   }catch(e){console.error("Photo edit failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"Photo Edit Server အမှားဖြစ်နေပါတယ်။"});}
 });
 
+app.post("/api/admin/orders/:code/reset-access-key",requireAdmin,async(req,res)=>{
+  try {
+    if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const code=String(req.params.code||"").slice(0,40);
+    const accessKey=randomBytes(24).toString("base64url");
+    const accessHash=createHash("sha256").update(accessKey).digest("hex");
+    const result=await pool.query("UPDATE pds_orders SET access_key_hash=$1,updated_at=NOW() WHERE order_code=$2 RETURNING order_code",[accessHash,code]);
+    if(!result.rowCount)return res.status(404).json({error:"Order မတွေ့ပါ။"});
+    res.set("Cache-Control","no-store");
+    res.json({ok:true,orderCode:result.rows[0].order_code,accessKey});
+  } catch(e) { console.error("Access key reset failed:",e.message); res.status(500).json({error:"Access Key အသစ်ထုတ်မရပါ။"}); }
+});
+
 app.patch("/api/admin/orders/:code",requireAdmin,async(req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});

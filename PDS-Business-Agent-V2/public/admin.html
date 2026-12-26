@@ -32,7 +32,7 @@ if(!/photo editing/i.test(o.service)){
      const img=document.createElement("img");img.alt="AI design concept for order "+o.order_code;img.src="data:"+(data.mimeType||"image/jpeg")+";base64,"+data.imageData;
      preview.replaceChildren(img);
      const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-design.jpg";link.textContent="Logo ပုံကို သိမ်းရန် ↓";actions.append(link);
-     status.textContent=(data.model||"AI Model")+" ဖြင့် "+(data.designType||"design")+" နမူနာ ရရှိပါပြီ။ စာလုံးပေါင်း၊ အချက်အလက်နဲ့ ဒီဇိုင်းကို စစ်ဆေးပါ။";
+     status.textContent=(data.model||"AI Model")+" ဖြင့် နမူနာရရှိပြီး Customer Website Portal မှာ သိမ်းပြီးပါပြီ။ စာလုံးပေါင်းနဲ့ အသေးစိတ်ကို စစ်ဆေးပါ။";
      gen.textContent="နောက်တစ်ခု Generate လုပ်မယ်";
    }catch(e){status.textContent=e.message;gen.textContent="ပြန်စမ်းမယ်";}
    finally{gen.disabled=false;}
@@ -58,7 +58,7 @@ if(/photo editing/i.test(o.service)){
    if(!r.ok)throw Error(d.error||"Photo edit failed");
    const img=document.createElement("img");img.alt="AI edited photo";img.src="data:"+(d.mimeType||"image/jpeg")+";base64,"+d.imageData;preview.append(img);
    const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-photo-edit.jpg";link.textContent="ပြင်ပြီးပုံ သိမ်းရန် ↓";actions.append(link);
-   status.textContent=(d.model||"AI")+" ဖြင့် ပုံပြင်ပြီးပါပြီ။ Customer မပို့မီ ကိုယ်တိုင်စစ်ဆေးပါ။";gen.textContent="နောက်တစ်ကြိမ် ပြင်မယ်";
+   status.textContent=(d.model||"AI")+" ဖြင့် ပုံပြင်ပြီး Customer Website Portal မှာ သိမ်းပြီးပါပြီ။ Customer များက Order ID နဲ့ Access Key ဖြင့် ကြည့်နိုင်ပါတယ်။";gen.textContent="နောက်တစ်ကြိမ် ပြင်မယ်";
   }catch(e){status.textContent=e.message;gen.textContent="ပြန်စမ်းမယ်";}finally{gen.disabled=false;}
  });
  tools.append(title,note,original,prompt,gen,status,preview,actions);box.append(tools);

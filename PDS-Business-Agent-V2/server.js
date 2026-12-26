@@ -20,7 +20,7 @@ app.use(express.static(path.join(__dirname,"public")));
 const limiter = rateLimit({windowMs:60000,limit:8,standardHeaders:"draft-8",legacyHeaders:false});
 const orderLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:"draft-8",legacyHeaders:false});
 
-async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="klein-9b",referenceData=null}) {
+async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="klein-4b",referenceData=null}) {
   const models={
     "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"},
     "klein-4b":{id:"@cf/black-forest-labs/flux-2-klein-4b",name:"FLUX.2 Klein 4B",kind:"multipart"},
@@ -281,7 +281,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID;
     const apiToken=process.env.CLOUDFLARE_API_TOKEN;
     if(!accountId||!apiToken) return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။ Render Environment ကို စစ်ဆေးပါ။"});
-    const chosen=typeof req.body?.model==="string"?req.body.model:"klein-9b";
+    const chosen=typeof req.body?.model==="string"?req.body.model:"klein-4b";
     const code=String(req.params.code||"").slice(0,40);
     const result=await pool.query("SELECT service,details FROM pds_orders WHERE order_code=$1",[code]);
     if(!result.rowCount) return res.status(404).json({error:"Order မတွေ့ပါ။"});
@@ -369,7 +369,7 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,re
       selectedStyle?stylePromptGuide(selectedStyle):"",
       "Instructions: "+prompt
     ].filter(Boolean).join("\n\n");
-    const generated=await runCloudflareImage({accountId,apiToken,prompt:editPrompt,preferredModel:"klein-9b",referenceData:order.photo_data});
+    const generated=await runCloudflareImage({accountId,apiToken,prompt:editPrompt,preferredModel:"klein-4b",referenceData:order.photo_data});
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});

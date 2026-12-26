@@ -119,8 +119,9 @@ app.get("/api/admin/orders",requireAdmin,async(_req,res)=>{
 app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
-    const key=process.env.GEMINI_API_KEY;
-    if(!key) return res.status(503).json({error:"Render Environment မှာ GEMINI_API_KEY မရှိပါ။"});
+    const accountId=process.env.CLOUDFLARE_ACCOUNT_ID;
+    const apiToken=process.env.CLOUDFLARE_API_TOKEN;
+    if(!accountId||!apiToken) return res.status(503).json({error:"Render Environment မှာ CLOUDFLARE_ACCOUNT_ID နဲ့ CLOUDFLARE_API_TOKEN ထည့်ရန် လိုပါတယ်။"});
     const code=String(req.params.code||"").slice(0,40);
     const result=await pool.query("SELECT service,details FROM pds_orders WHERE order_code=$1",[code]);
     if(!result.rowCount) return res.status(404).json({error:"Order မတွေ့ပါ။"});
@@ -128,32 +129,29 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(
     if(!/logo/i.test(order.service)) return res.status(400).json({error:"ဒီအော်ဒါက Logo Design မဟုတ်ပါ။"});
     const brief=String(order.details||"").slice(0,1200);
     const prompt=[
-      "You are a senior brand identity designer. Create one premium, original, professional logo concept.",
-      "Follow this customer brief carefully and preserve the exact business or brand name if it is provided:",
+      "Design a premium, original professional brand logo based on this customer brief:",
       brief,
-      "Design requirements: distinctive simple vector-like mark, clean geometry, balanced negative space, excellent small-size legibility, intentional typography, centered square composition, plain neutral background, no mockup, no watermark, no extra slogans or unrelated text.",
-      "Make the logo itself the clear focal point. Do not include personal contact information."
+      "Create a distinctive standalone logo mark with clean vector-like geometry, refined typography, balanced negative space, strong contrast and excellent legibility at small sizes. Square composition, centered logo, plain neutral background. No mockup, no watermark, no unrelated text, no contact details. Preserve the exact brand name if supplied; if complex lettering is unreliable, create a clear icon and simple wordmark."
     ].join("\n\n");
-    const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent",{
+    const form=new FormData();
+    form.append("prompt",prompt);
+    form.append("width","1024");
+    form.append("height","1024");
+    const response=await fetch("https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(accountId)+"/ai/run/@cf/black-forest-labs/flux-2-klein-9b",{
       method:"POST",
-      headers:{"Content-Type":"application/json","x-goog-api-key":key},
-      body:JSON.stringify({
-        contents:[{role:"user",parts:[{text:prompt}]}],
-        generationConfig:{responseModalities:["TEXT","IMAGE"],candidateCount:1,imageConfig:{aspectRatio:"1:1",imageSize:"1K"}}
-      }),
+      headers:{Authorization:"Bearer "+apiToken},
+      body:form,
       signal:AbortSignal.timeout(120000)
     });
     const data=await response.json().catch(()=>({}));
-    if(!response.ok){
-      console.error("Gemini image error",response.status,data?.error?.message);
-      return res.status(502).json({error:response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် သို့မဟုတ် Billing မဖွင့်ရသေးတာ ဖြစ်နိုင်ပါတယ်။":"Gemini Image AI မှ ပုံမရရှိပါ။ API အသုံးပြုခွင့်နဲ့ Billing ကို စစ်ဆေးပါ။"});
+    if(!response.ok||data?.success===false){
+      console.error("Cloudflare image error",response.status,JSON.stringify(data?.errors||data?.messages||{}).slice(0,500));
+      const msg=response.status===429?"အခမဲ့နေ့စဉ် AI အသုံးပြုခွင့် ပြည့်သွားနိုင်ပါတယ်။ မနက်ဖြန် ပြန်စမ်းပါ။":response.status===401||response.status===403?"Cloudflare API Token သို့မဟုတ် Account ID မမှန်ပါ။ Permissions ကိုစစ်ပါ။":"Cloudflare FLUX AI မှ ပုံမရရှိပါ။ Cloudflare Dashboard မှာ Model access ကိုစစ်ပါ။";
+      return res.status(502).json({error:msg});
     }
-    const parts=data?.candidates?.[0]?.content?.parts||[];
-    const imagePart=parts.find(part=>part.inlineData?.data||part.inline_data?.data);
-    const imageData=imagePart?.inlineData?.data||imagePart?.inline_data?.data;
-    const mimeType=imagePart?.inlineData?.mimeType||imagePart?.inline_data?.mime_type||"image/png";
-    if(!imageData) return res.status(502).json({error:"Gemini က ပုံမထုတ်ပေးနိုင်ပါ။ Prompt ကို ပြင်ပြီး ပြန်စမ်းပါ။"});
-    res.json({ok:true,imageData,mimeType,model:"gemini-nano-banana-3"});
+    const imageData=data?.result?.image;
+    if(typeof imageData!=="string"||!imageData) return res.status(502).json({error:"FLUX AI က ပုံမထုတ်ပေးနိုင်ပါ။ ပြန်စမ်းပါ။"});
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:"FLUX.2 Klein 9B"});
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
     res.status(500).json({error:"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"});

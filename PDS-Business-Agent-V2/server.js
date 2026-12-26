@@ -19,7 +19,7 @@ app.use(express.static(path.join(__dirname,"public")));
 
 const limiter = rateLimit({windowMs:60000,limit:8,standardHeaders:"draft-8",legacyHeaders:false});
 const orderLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:"draft-8",legacyHeaders:false});
-const logoLimiter = rateLimit({windowMs:60*60*1000,limit:3,standardHeaders:"draft-8",legacyHeaders:false});
+const logoLimiter = rateLimit({windowMs:60*60*1000,limit:3,standardHeaders:"draft-8",legacyHeaders:false,handler:(_req,res)=>res.status(429).json({error:"တစ်နာရီအတွင်း AI ပုံထုတ်ခွင့် ၃ ကြိမ် ပြည့်ပါပြီ။ နောက်တစ်နာရီမှ ပြန်စမ်းပါ။"})});
 const pool = process.env.DATABASE_URL ? new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized:false },

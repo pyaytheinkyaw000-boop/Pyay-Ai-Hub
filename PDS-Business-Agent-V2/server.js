@@ -74,6 +74,55 @@ function isDailyQuotaExhausted(error) {
   return attempts.length>0 && attempts.every(item=>Number(item.status)===429 && Number(item.code)===4006);
 }
 
+function selectedStyleFromDetails(details) {
+  const text=String(details||"");
+  const match=text.match(/(?:^|\\n)Design Style:\\s*([^\\r\\n]{1,100})/i);
+  const raw=String(match?.[1]||"").trim();
+  const allowed=[
+    "Minimalist / ရိုးရှင်းသန့်ရှင်း","Modern Geometric / ခေတ်မီဂျီဩမေတြီ","Luxury / အဆင့်မြင့်ဇိမ်ခံ","Vintage Badge / Classic တံဆိပ်","Mascot / Character","Tech Futuristic / နည်းပညာဆန်","Handwritten / လက်ရေးပုံစံ",
+    "Bold Promotion / အရောင်းမြှင့်တင်ရေး","Minimal Clean / ရိုးရှင်းသန့်ရှင်း","Luxury Premium / အဆင့်မြင့်","Cinematic / ရုပ်ရှင်ဆန်","Streetwear / လူငယ်ဆန်","Editorial / မဂ္ဂဇင်းပုံစံ",
+    "Natural Enhance / သဘာဝအတိုင်း ကြည်လင်","Studio Look / Studio အလင်းအရောင်","Warm Cinematic / နွေးထွေးရုပ်ရှင်ဆန်","Cool Modern / အေးမြခေတ်မီ","Vintage Film / ရှေးဟောင်း Film","Clean Background / နောက်ခံသန့်ရှင်း",
+    "Modern Minimal / ခေတ်မီရိုးရှင်း","Bold Sale / အရောင်းကြော်ငြာထင်ရှား","Luxury Brand / ဇိမ်ခံ Brand","Tech Blue / နည်းပညာ Blue","Cute Playful / ချစ်စရာပျော်ရွှင်","Editorial Grid / မဂ္ဂဇင်း Layout",
+    "Modern / ခေတ်မီ","Minimal / ရိုးရှင်း","Luxury / အဆင့်မြင့်","Creative / ဖန်တီးမှုဆန်"
+  ];
+  return allowed.includes(raw)?raw:"";
+}
+
+function stylePromptGuide(style) {
+  const guides={
+    "Minimalist / ရိုးရှင်းသန့်ရှင်း":"Use a minimalist direction: simple forms, restrained details, generous negative space and a clear visual hierarchy.",
+    "Modern Geometric / ခေတ်မီဂျီဩမေတြီ":"Use modern geometric shapes, balanced symmetry, crisp edges and a contemporary visual system.",
+    "Luxury / အဆင့်မြင့်ဇိမ်ခံ":"Use an elegant luxury direction with refined spacing, restrained premium colors and sophisticated visual details; avoid clutter.",
+    "Vintage Badge / Classic တံဆိပ်":"Use a timeless vintage badge treatment with classic emblem composition and tasteful heritage-inspired details.",
+    "Mascot / Character":"Create an original friendly, memorable mascot character with a clean silhouette and expressive but polished features.",
+    "Tech Futuristic / နည်းပညာဆန်":"Use a futuristic technology aesthetic with precise geometry, subtle luminous accents and a clean high-tech finish.",
+    "Handwritten / လက်ရေးပုံစံ":"Use an original handwritten-inspired visual treatment with natural flowing forms while keeping the overall design legible.",
+    "Bold Promotion / အရောင်းမြှင့်တင်ရေး":"Use a bold promotional layout, strong focal point, high contrast and clear reserved space for verified offer text.",
+    "Minimal Clean / ရိုးရှင်းသန့်ရှင်း":"Use a clean minimal poster layout, ample whitespace, restrained colors and strong typographic hierarchy.",
+    "Luxury Premium / အဆင့်မြင့်":"Use premium editorial styling, elegant composition, refined contrast and carefully controlled decorative details.",
+    "Cinematic / ရုပ်ရှင်ဆန်":"Use cinematic lighting, atmospheric depth, dramatic but balanced composition and a film-poster visual mood.",
+    "Streetwear / လူငယ်ဆန်":"Use an energetic streetwear-inspired composition with bold graphic shapes, confident contrast and youthful visual rhythm.",
+    "Editorial / မဂ္ဂဇင်းပုံစံ":"Use an editorial magazine layout with structured grids, clear hierarchy and art-directed image placement.",
+    "Natural Enhance / သဘာဝအတိုင်း ကြည်လင်":"Keep the photo natural; improve clarity, exposure and color balance without changing the subject's identity or adding artificial effects.",
+    "Studio Look / Studio အလင်းအရောင်":"Use soft professional studio lighting, balanced highlights and a clean polished finish while preserving the original subject.",
+    "Warm Cinematic / နွေးထွေးရုပ်ရှင်ဆန်":"Apply a warm cinematic color grade with gentle contrast and natural skin/product colors; preserve original details.",
+    "Cool Modern / အေးမြခေတ်မီ":"Apply a cool modern color grade with clean whites, controlled blue tones and natural detail preservation.",
+    "Vintage Film / ရှေးဟောင်း Film":"Apply a subtle vintage film character with gentle grain and restrained faded tones, keeping the subject recognizable.",
+    "Clean Background / နောက်ခံသန့်ရှင်း":"Create a neat distraction-free background while preserving the main subject, proportions and important details.",
+    "Modern Minimal / ခေတ်မီရိုးရှင်း":"Use a modern minimal social graphic with clean spacing, crisp geometry and a strong focal point.",
+    "Bold Sale / အရောင်းကြော်ငြာထင်ရှား":"Use a bold sale-promotion visual hierarchy with energetic contrast and clear empty space for exact offer details.",
+    "Luxury Brand / ဇိမ်ခံ Brand":"Use a premium brand aesthetic with refined composition, elegant color restraint and polished details.",
+    "Tech Blue / နည်းပညာ Blue":"Use a modern technology look with electric-blue accents, dark clean surfaces and precise geometric elements.",
+    "Cute Playful / ချစ်စရာပျော်ရွှင်":"Use a friendly playful visual language with soft shapes, cheerful color balance and a neat composition.",
+    "Editorial Grid / မဂ္ဂဇင်း Layout":"Use a structured editorial grid, clear alignment, strong image hierarchy and contemporary magazine styling.",
+    "Modern / ခေတ်မီ":"Use a contemporary design language, balanced composition and crisp professional finishing.",
+    "Minimal / ရိုးရှင်း":"Keep the design simple, uncluttered and focused on one clear visual idea.",
+    "Luxury / အဆင့်မြင့်":"Use an elegant premium aesthetic with restrained colors and refined details.",
+    "Creative / ဖန်တီးမှုဆန်":"Use an original creative art direction with distinctive shapes and a cohesive professional finish."
+  };
+  return guides[style]||"Use a cohesive professional visual style that supports the customer's brief.";
+}
+
 const pool = process.env.DATABASE_URL ? new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized:false },
@@ -236,11 +285,13 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
     const order=result.rows[0];
     if(!/logo/i.test(order.service)) return res.status(400).json({error:"ဒီအော်ဒါက Logo Design မဟုတ်ပါ။"});
     const brief=String(order.details||"").slice(0,1200);
+    const selectedStyle=selectedStyleFromDetails(brief);
     const prompt=[
       "Design a premium, original professional brand logo based on this customer brief:",
       brief,
+      selectedStyle?stylePromptGuide(selectedStyle):"",
       "Create a distinctive standalone logo mark with clean vector-like geometry, refined typography, balanced negative space, strong contrast and excellent legibility at small sizes. Square composition, centered logo, plain neutral background. No mockup, no watermark, no unrelated text, no contact details. Preserve the exact brand name if supplied; if complex lettering is unreliable, create a clear icon and simple wordmark."
-    ].join("\n\n");
+    ].filter(Boolean).join("\n\n");
     const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen});
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
@@ -268,13 +319,15 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
     const service=String(order.service||"").toLowerCase();
     const kind=/poster/i.test(service)?"poster":/social/i.test(service)?"social media": "logo";
     const brief=String(order.details||"").slice(0,1200);
-    const style=kind==="poster"
+    const selectedStyle=selectedStyleFromDetails(brief);
+    const baseStyle=kind==="poster"
       ?"Create a polished promotional poster layout with a strong visual hierarchy, a clear central subject, attractive background and intentional empty space for later text placement. Do not invent prices, dates, phone numbers or claims."
       :kind==="social media"
       ?"Create a polished social media promotional graphic, optimized for a square feed post, with clear visual hierarchy, brand-consistent colors and intentional empty space for later text placement. Do not invent prices, dates, phone numbers or claims."
       :"Create a distinctive professional brand logo with clean vector-like geometry, refined typography, balanced negative space, strong contrast and legibility at small sizes. Centered square composition on a plain neutral background; no mockup or watermark.";
-    const prompt=["Create an original "+kind+" design concept for Pyay Design Studio's customer brief:",brief,style,
-      "Use any uploaded reference image only as visual guidance for subject, product or preferred style. Do not copy protected logos or add unrelated text. Text rendered inside AI images may contain errors; keep lettering minimal and verify it before delivery."].join("\n\n");
+    const prompt=["Create an original "+kind+" design concept for Pyay Design Studio's customer brief:",brief,
+      selectedStyle?stylePromptGuide(selectedStyle):"",baseStyle,
+      "Use any uploaded reference image only as visual guidance for subject, product or preferred style. Do not copy protected logos or add unrelated text. Text rendered inside AI images may contain errors; keep lettering minimal and verify it before delivery."].filter(Boolean).join("\n\n");
     const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen,referenceData:order.photo_data});
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
@@ -306,11 +359,13 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,re
     if(!/photo editing/i.test(order.service)||!order.photo_data)return res.status(400).json({error:"Photo Editing အော်ဒါပုံ မတွေ့ပါ။"});
     const match=order.photo_data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
     if(!match)return res.status(400).json({error:"မူရင်းပုံဖိုင် မမှန်ပါ။"});
+    const selectedStyle=selectedStyleFromDetails(order.details);
     const editPrompt=[
       "Edit the provided customer image according to these instructions while preserving the main subject and important identity/details.",
       "Make a polished, natural, high-quality edit. Do not add text or watermarks unless explicitly requested.",
+      selectedStyle?stylePromptGuide(selectedStyle):"",
       "Instructions: "+prompt
-    ].join("\n\n");
+    ].filter(Boolean).join("\n\n");
     const generated=await runCloudflareImage({accountId,apiToken,prompt:editPrompt,preferredModel:"klein-9b",referenceData:order.photo_data});
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);

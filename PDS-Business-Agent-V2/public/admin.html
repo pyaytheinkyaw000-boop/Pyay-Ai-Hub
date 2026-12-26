@@ -37,6 +37,30 @@ if(/logo/i.test(o.service)){
  });
  tools.append(title,note,modelSelect,gen,status,preview,actions);box.append(tools);
 }
+if(/photo editing/i.test(o.service)){
+ const tools=document.createElement("section");tools.className="logo-tools";
+ const title=document.createElement("b");title.textContent="AI Photo Editor · FLUX.2 Klein 9B";
+ const note=document.createElement("p");note.className="small";note.textContent="Customer တင်ထားသော မူရင်းပုံကို ကြည့်ပြီး ပြင်ဆင်လိုသည့်အချက်ကို ရေးပါ။ Generate နှိပ်မှ AI ပုံထုတ်ပါမည်။ Free quota ကန့်သတ်ချက်ရှိသည်။";
+ const original=document.createElement("img");original.alt="Customer မူရင်းပုံ";original.style.cssText="display:block;width:min(100%,360px);max-height:360px;object-fit:contain;background:#fff;border-radius:10px;margin:12px 0";
+ const prompt=document.createElement("textarea");prompt.rows=3;prompt.maxLength=1200;prompt.placeholder="ဥပမာ - နောက်ခံကို သန့်ရှင်းတဲ့ အပြာရောင် studio background ပြောင်းပါ။ မူရင်းအကြောင်းအရာကို ထိန်းထားပါ။";prompt.style.cssText="display:block;width:100%;margin:10px 0;padding:12px;border-radius:9px;background:#080f1b;color:#edf5ff;border:1px solid #29405c";
+ const gen=document.createElement("button");gen.type="button";gen.textContent="✨ Generate Photo Edit";
+ const status=document.createElement("div");status.className="hint";status.setAttribute("role","status");
+ const preview=document.createElement("div");const actions=document.createElement("div");
+ fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/photo",{headers:{"x-admin-password":token}}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Original image not found");original.src=d.photoData;}).catch(e=>{status.textContent=e.message;});
+ gen.addEventListener("click",async()=>{
+  if(gen.disabled)return;if(!prompt.value.trim()){status.textContent="ပြင်ဆင်လိုသည့်အချက်ကို အရင်ရေးပါ။";return}
+  gen.disabled=true;gen.textContent="ဖန်တီးနေပါတယ်…";status.textContent="FLUX.2 Klein 9B က ပုံပြင်ဆင်နေပါတယ်။";preview.replaceChildren();actions.replaceChildren();
+  try{
+   const r=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/generate-photo-edit",{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":token},body:JSON.stringify({prompt:prompt.value.trim()})});
+   const raw=await r.text();let d;try{d=JSON.parse(raw)}catch{throw Error("Server အဖြေဖတ်မရပါ။")}
+   if(!r.ok)throw Error(d.error||"Photo edit failed");
+   const img=document.createElement("img");img.alt="AI edited photo";img.src="data:"+(d.mimeType||"image/jpeg")+";base64,"+d.imageData;preview.append(img);
+   const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-photo-edit.jpg";link.textContent="ပြင်ပြီးပုံ သိမ်းရန် ↓";actions.append(link);
+   status.textContent=(d.model||"AI")+" ဖြင့် ပုံပြင်ပြီးပါပြီ။ Customer မပို့မီ ကိုယ်တိုင်စစ်ဆေးပါ။";gen.textContent="နောက်တစ်ကြိမ် ပြင်မယ်";
+  }catch(e){status.textContent=e.message;gen.textContent="ပြန်စမ်းမယ်";}finally{gen.disabled=false;}
+ });
+ tools.append(title,note,original,prompt,gen,status,preview,actions);box.append(tools);
+}
 $("orders").append(box)});$("msg").textContent="အော်ဒါ "+d.orders.length+" ခု ရရှိပါတယ်။"}catch(e){$("msg").textContent=e.message;if(/password/i.test(e.message)||e.message.includes("မမှန်")){token="";sessionStorage.removeItem("pds_admin")}}}
 $("login").addEventListener("click",()=>{token=$("password").value;sessionStorage.setItem("pds_admin",token);load()});$("refresh").addEventListener("click",load);$("logout").addEventListener("click",()=>{token="";sessionStorage.removeItem("pds_admin");$("password").value="";$("orders").textContent="Logged out";$("msg").textContent="ထွက်ပြီးပါပြီ။"});if(token)load();
 </script></body></html>

@@ -222,7 +222,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
     ].join("\n\n");
     const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen});
     const imageData=generated.imageData;
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
@@ -256,7 +256,7 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
       "Use any uploaded reference image only as visual guidance for subject, product or preferred style. Do not copy protected logos or add unrelated text. Text rendered inside AI images may contain errors; keep lettering minimal and verify it before delivery."].join("\n\n");
     const generated=await runCloudflareImage({accountId,apiToken,prompt,preferredModel:chosen,referenceData:order.photo_data});
     const imageData=generated.imageData;
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
   }catch(e){console.error("Design generation failed:",e?.message||e);if(isDailyQuotaExhausted(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"),modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});}
 });
@@ -272,38 +272,37 @@ app.get("/api/admin/orders/:code/photo",requireAdmin,async(req,res)=>{
 });
 
 app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,res)=>{
+  const code=String(req.params.code||"").slice(0,40);
   try{
     if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID,apiToken=process.env.CLOUDFLARE_API_TOKEN;
     if(!accountId||!apiToken)return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။"});
     const prompt=typeof req.body?.prompt==="string"?req.body.prompt.trim():"";
     if(!prompt||prompt.length>1200)return res.status(400).json({error:"ပြင်ဆင်လိုသည့်အချက်ကို စာလုံး ၁,၂၀၀ အတွင်း ရေးပါ။"});
-    const result=await pool.query("SELECT photo_data,photo_mime,service FROM pds_orders WHERE order_code=$1",[String(req.params.code||"").slice(0,40)]);
+    const result=await pool.query("SELECT photo_data,photo_mime,service FROM pds_orders WHERE order_code=$1",[code]);
     if(!result.rowCount)return res.status(404).json({error:"Order မတွေ့ပါ။"});
     const order=result.rows[0];
     if(!/photo editing/i.test(order.service)||!order.photo_data)return res.status(400).json({error:"Photo Editing အော်ဒါပုံ မတွေ့ပါ။"});
     const match=order.photo_data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
     if(!match)return res.status(400).json({error:"မူရင်းပုံဖိုင် မမှန်ပါ။"});
-    const form=new FormData();
-    form.append("prompt","Edit the provided customer image according to these instructions while preserving the main subject and important identity/details. Make a polished, natural, high-quality edit. Do not add text or watermarks unless explicitly requested. Instructions: "+prompt);
-    form.append("input_image_0",new Blob([Buffer.from(match[2],"base64")],{type:match[1]}),"customer-image");
-    form.append("width","1024");form.append("height","1024");form.append("guidance","4");
-    const url="https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(accountId)+"/ai/run/@cf/black-forest-labs/flux-2-klein-9b";
-    const response=await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)});
-    const raw=await response.text();let data;
-    try{data=JSON.parse(raw)}catch{console.error("Photo edit non-JSON",response.status,raw.slice(0,160));return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Provider က အမှားပြန်ပို့ပါတယ်။ ခဏနောက်ပြန်စမ်းပါ။"});}
-    if(!response.ok||data?.success===false){
-      console.error("Photo edit provider error",response.status,JSON.stringify(data?.errors||{}).slice(0,250));
-      const providerCode=Array.isArray(data?.errors)?data.errors[0]?.code:null;
-      if(response.status===429&&Number(providerCode)===4006){const code=String(req.params.code||"").slice(0,40);await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",code]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}
-      return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Model က ပုံပြင်မပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"});
+    const editPrompt=[
+      "Edit the provided customer image according to these instructions while preserving the main subject and important identity/details.",
+      "Make a polished, natural, high-quality edit. Do not add text or watermarks unless explicitly requested.",
+      "Instructions: "+prompt
+    ].join("\n\n");
+    const generated=await runCloudflareImage({accountId,apiToken,prompt:editPrompt,preferredModel:"klein-9b",referenceData:order.photo_data});
+    const imageData=generated.imageData;
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});
+  }catch(e){
+    console.error("Photo edit failed:",e?.message||e);
+    if(isDailyQuotaExhausted(e)){
+      await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",code]);
+      return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို Database ထဲမှာ သိမ်းထားပါတယ်။ Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်ပေးနိုင်ပါတယ်။"});
     }
-    const imageData=data?.result?.image;
-    if(typeof imageData!=="string"||!imageData)return res.status(502).json({error:"AI က ပြင်ပြီးပုံ မပြန်ပေးပါ။"});
-    const code=String(req.params.code||"").slice(0,40);
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:"FLUX.2 Klein 9B",savedForCustomer:true});
-  }catch(e){console.error("Photo edit failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"Photo Edit Server အမှားဖြစ်နေပါတယ်။"});}
+    const msg=e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"Photo Edit Server အမှားဖြစ်နေပါတယ်။";
+    res.status(e?.status||500).json({error:e?.message||msg,modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});
+  }
 });
 
 app.post("/api/admin/orders/:code/reset-access-key",requireAdmin,async(req,res)=>{

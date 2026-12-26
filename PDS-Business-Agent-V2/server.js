@@ -292,7 +292,12 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,re
     const response=await fetch(url,{method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)});
     const raw=await response.text();let data;
     try{data=JSON.parse(raw)}catch{console.error("Photo edit non-JSON",response.status,raw.slice(0,160));return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Provider က အမှားပြန်ပို့ပါတယ်။ ခဏနောက်ပြန်စမ်းပါ။"});}
-    if(!response.ok||data?.success===false){console.error("Photo edit provider error",response.status,JSON.stringify(data?.errors||{}).slice(0,250));return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Model က ပုံပြင်မပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"});}
+    if(!response.ok||data?.success===false){
+      console.error("Photo edit provider error",response.status,JSON.stringify(data?.errors||{}).slice(0,250));
+      const providerCode=Array.isArray(data?.errors)?data.errors[0]?.code:null;
+      if(response.status===429&&Number(providerCode)===4006){const code=String(req.params.code||"").slice(0,40);await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",code]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}
+      return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Model က ပုံပြင်မပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"});
+    }
     const imageData=data?.result?.image;
     if(typeof imageData!=="string"||!imageData)return res.status(502).json({error:"AI က ပြင်ပြီးပုံ မပြန်ပေးပါ။"});
     const code=String(req.params.code||"").slice(0,40);

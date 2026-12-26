@@ -26,7 +26,7 @@ if(!/photo editing/i.test(o.service)){
   ["flux-schnell","FLUX.1 Schnell · မြန်ဆန်"]
  ].forEach(([value,label])=>{const option=document.createElement("option");option.value=value;option.textContent=label;modelSelect.append(option)});
  const gen=document.createElement("button");gen.type="button";gen.textContent="✨ Generate Design";
- const status=document.createElement("div");status.className="hint";status.setAttribute("role","status");
+ const status=document.createElement("div");status.className="hint";status.style.whiteSpace="pre-wrap";status.setAttribute("role","status");
  const preview=document.createElement("div");
  const actions=document.createElement("div");
  gen.addEventListener("click",async()=>{
@@ -36,7 +36,7 @@ if(!/photo editing/i.test(o.service)){
      const response=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/generate-design",{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":token},body:JSON.stringify({model:modelSelect.value})});
      const raw=await response.text();
      let data;try{data=JSON.parse(raw)}catch{throw new Error("Server က JSON မဟုတ်တဲ့အဖြေ ပြန်ပို့ပါတယ်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။")}
-     if(!response.ok)throw new Error(data.error||"Logo generation failed");
+     if(!response.ok){const diagnostics=(data.modelDiagnostics||[]).map(x=>x.model+": HTTP "+x.status+(x.code?" · Code "+x.code:"")+"\n"+(x.detail||"အသေးစိတ်မရှိပါ။"));throw new Error((data.error||"Logo generation failed")+(diagnostics.length?"\n\nModel တစ်ခုချင်းစီ၏ ရလဒ်:\n"+diagnostics.join("\n\n"):""));}
      const img=document.createElement("img");img.alt="AI design concept for order "+o.order_code;img.src="data:"+(data.mimeType||"image/jpeg")+";base64,"+data.imageData;
      preview.replaceChildren(img);
      const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-design.jpg";link.textContent="Logo ပုံကို သိမ်းရန် ↓";actions.append(link);

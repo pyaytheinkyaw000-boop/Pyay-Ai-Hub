@@ -150,5 +150,7 @@ app.post("/api/agent",limiter,async(req,res)=>{
   }catch(e){console.error(e?.message||e);res.status(500).json({error:"Server ချိတ်ဆက်မှုအမှား။"});}
 });
 
+app.get("/sitemap.xml",(req,res)=>res.type("application/xml").sendFile(path.join(__dirname,"public","sitemap.xml")));
+app.get("/robots.txt",(req,res)=>res.type("text/plain").sendFile(path.join(__dirname,"public","robots.txt")));
 app.get("/{*splat}",(req,res,next)=>req.path.startsWith("/api/")?next():res.sendFile(path.join(__dirname,"public","index.html")));
 app.listen(PORT,()=>console.log("PDS Business Agent running on",PORT));

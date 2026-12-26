@@ -56,9 +56,11 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="kle
       const safeDetail=(errors||raw.slice(0,160)).replace(/Bearer\s+[^\s"]+/gi,"Bearer [hidden]").slice(0,240);
       console.error("Cloudflare model attempt failed",config.name,response.status,safeDetail);
       const errorCode=Array.isArray(data?.errors)?data.errors[0]?.code:null;
-      const retryable=response.status===429||response.status>=500||errorCode===3040;
       const diagnostic={model:config.name,status:response.status,code:errorCode||null,detail:safeDetail||"Provider returned no details"};
       attempts.push(diagnostic);
+      // Daily free quota is account-wide; trying other models cannot restore it.
+      if(response.status===429&&errorCode===4006) break;
+      const retryable=response.status===429||response.status>=500||errorCode===3040;
       if(response.status===401||response.status===403)throw Object.assign(new Error("Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။"),{status:response.status,attempts});
       if(!retryable)throw Object.assign(new Error("AI Model က ပုံမထုတ်ပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"),{status:response.status,attempts});
     }catch(e){

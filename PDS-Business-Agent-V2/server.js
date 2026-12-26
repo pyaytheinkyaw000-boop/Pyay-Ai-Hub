@@ -69,6 +69,11 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="kle
   }
   throw Object.assign(new Error("Cloudflare Model အားလုံးကို စမ်းပြီးပါပြီ။ အောက်ပါ Model အလိုက် Error အသေးစိတ်ကို စစ်ဆေးပါ။"),{status:503,attempts});
 }
+function isDailyQuotaExhausted(error) {
+  const attempts=Array.isArray(error?.attempts)?error.attempts:[];
+  return attempts.length>0 && attempts.every(item=>Number(item.status)===429 && Number(item.code)===4006);
+}
+
 const pool = process.env.DATABASE_URL ? new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized:false },
@@ -221,6 +226,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
+    if(isDailyQuotaExhausted(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}
     const msg=e?.name==="TimeoutError"?"AI က အချိန်ကြာနေပါတယ်။ နောက်တစ်ကြိမ် ပြန်စမ်းပါ။":"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။";
     res.status(e?.status||500).json({error:e?.message||msg,modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});
   }
@@ -252,7 +258,7 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
-  }catch(e){console.error("Design generation failed:",e?.message||e);res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"),modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});}
+  }catch(e){console.error("Design generation failed:",e?.message||e);if(isDailyQuotaExhausted(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"),modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});}
 });
 
 
@@ -311,7 +317,7 @@ app.post("/api/admin/orders/:code/reset-access-key",requireAdmin,async(req,res)=
 app.patch("/api/admin/orders/:code",requireAdmin,async(req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
-    const allowed=["Received","In Progress","Waiting for Review","Completed","Cancelled"];
+    const allowed=["Received","In Progress","Waiting for AI","Waiting for Review","Completed","Cancelled"];
     const status=req.body?.status;
     if(!allowed.includes(status)) return res.status(400).json({error:"Status မမှန်ပါ။"});
     const result=await pool.query(

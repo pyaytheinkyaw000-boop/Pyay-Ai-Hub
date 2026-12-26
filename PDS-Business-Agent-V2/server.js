@@ -104,6 +104,7 @@ async function runImageWithFreeFallback({accountId,apiToken,prompt,preferredMode
       if(referenceData) throw Object.assign(new Error("Cloudflare Quota ပြည့်နေပါတယ်။ Reference ပုံလိုအပ်တဲ့အတွက် အစားထိုး Text-to-Image ကို မသုံးနိုင်ပါ။ Quota Reset ပြီးမှ ပြန် Generate လုပ်ပါ။"),{status:429,attempts:error.attempts});
     }
   }
+  if(referenceData) throw Object.assign(new Error("Reference ပုံကို အသုံးပြုရန် Cloudflare ချိတ်ဆက်မှု လိုအပ်ပါတယ်။"),{status:503});
   return runPollinationsClassic({prompt});
 }
 

@@ -28,7 +28,7 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="kle
     "flux-schnell":{id:"@cf/black-forest-labs/flux-1-schnell",name:"FLUX.1 Schnell",kind:"json"}
   };
   if(!models[preferredModel]) throw Object.assign(new Error("AI Model ရွေးချယ်မှု မမှန်ပါ။"),{status:400});
-  const referenceMatch=typeof referenceData==="string"?referenceData.match(/^data:(image\\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/):null;
+  const referenceMatch=typeof referenceData==="string"?referenceData.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/):null;
   const order=[preferredModel,...Object.keys(models).filter(k=>k!==preferredModel)];
   const attempts=[];
   for(const key of order){
@@ -219,7 +219,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
     const msg=e?.name==="TimeoutError"?"AI က အချိန်ကြာနေပါတယ်။ နောက်တစ်ကြိမ် ပြန်စမ်းပါ။":"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။";
-    res.status(500).json({error:msg});
+    res.status(e?.status||500).json({error:e?.message||msg});
   }
 });
 
@@ -249,7 +249,7 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
-  }catch(e){console.error("Design generation failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"});}
+  }catch(e){console.error("Design generation failed:",e?.message||e);res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။")});}
 });
 
 

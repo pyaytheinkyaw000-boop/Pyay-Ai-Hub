@@ -18,11 +18,12 @@ fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/photo",{headers:{"
 if(!/photo editing/i.test(o.service)){
  const tools=document.createElement("section");tools.className="logo-tools";
  const title=document.createElement("b");title.textContent="AI Design Generator · "+o.service;
- const note=document.createElement("p");note.className="small";note.textContent="AI Model ကို ရွေးပြီး ဒီအော်ဒါအတွက် ဒီဇိုင်းနမူနာ ဖန်တီးပါ။ Customer Reference ပုံရှိလျှင် FLUX.2 Klein 9B သို့မဟုတ် FLUX.2 Dev ကို သုံးပါ။ Model အားလုံးက Cloudflare quota ကို မျှဝေသုံးပါတယ်။ AI စာသားကို မပို့မီ စစ်ဆေးပါ။";
+ const note=document.createElement("p");note.className="small";note.textContent="AI Model ကို ရွေးပြီး ဒီအော်ဒါအတွက် ဒီဇိုင်းနမူနာ ဖန်တီးပါ။ FLUX.2 Klein 4B က မြန်ဆန်ပြီး Free quota သက်သာစေပါတယ်။ Klein 9B က အသေးစိတ်ပိုကောင်းနိုင်ပြီး FLUX.2 Dev က အသေးစိတ်ဖန်တီးမှုအတွက် သင့်တော်ပါတယ်။ Model အားလုံးက Cloudflare ရဲ့ တစ်နေ့တာ Free quota ကို မျှဝေသုံးပါတယ်။ AI စာသားကို မပို့မီ စစ်ဆေးပါ။";
  const modelSelect=document.createElement("select");
  modelSelect.setAttribute("aria-label","AI Model ရွေးချယ်ရန်");
  [
-  ["klein-9b","FLUX.2 Klein 9B · အရည်အသွေးမြင့်"],
+  ["klein-9b","FLUX.2 Klein 9B · အသေးစိတ်မြင့်"],
+  ["klein-4b","FLUX.2 Klein 4B · အခမဲ့ quota သက်သာ၊ မြန်ဆန်၊ ပုံပြင်ဆင်မှု"],
   ["flux2-dev","FLUX.2 Dev · အသေးစိတ်မြင့်၊ အချိန်ပိုကြာနိုင်"],
   ["lucid-origin","Leonardo Lucid Origin · Graphic/စာလုံး"],
   ["flux-schnell","FLUX.1 Schnell · မြန်ဆန်"]

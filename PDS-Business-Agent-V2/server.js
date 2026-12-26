@@ -52,7 +52,7 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="kle
       const imageData=data?.result?.image;
       if(response.ok&&data?.success!==false&&typeof imageData==="string"&&imageData)return {imageData,model:config.name};
       const errors=JSON.stringify(data?.errors||data?.messages||{}).slice(0,240);
-      const safeDetail=(errors||raw.slice(0,160)).replace(/Bearer\\s+[^\\s"]+/gi,"Bearer [hidden]").slice(0,240);
+      const safeDetail=(errors||raw.slice(0,160)).replace(/Bearer\s+[^\s"]+/gi,"Bearer [hidden]").slice(0,240);
       console.error("Cloudflare model attempt failed",config.name,response.status,safeDetail);
       const errorCode=Array.isArray(data?.errors)?data.errors[0]?.code:null;
       const retryable=response.status===429||response.status>=500||errorCode===3040;

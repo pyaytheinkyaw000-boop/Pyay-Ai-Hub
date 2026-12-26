@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: pds-business-agent
+    runtime: node
+    plan: free
+    rootDir: PDS-Business-Agent-V2
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

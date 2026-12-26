@@ -19,6 +19,7 @@ app.use(express.static(path.join(__dirname,"public")));
 
 const limiter = rateLimit({windowMs:60000,limit:8,standardHeaders:"draft-8",legacyHeaders:false});
 const orderLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:"draft-8",legacyHeaders:false});
+const logoLimiter = rateLimit({windowMs:60*60*1000,limit:3,standardHeaders:"draft-8",legacyHeaders:false});
 const pool = process.env.DATABASE_URL ? new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized:false },
@@ -113,6 +114,50 @@ app.get("/api/admin/orders",requireAdmin,async(_req,res)=>{
     const result=await pool.query("SELECT order_code,customer,service,details,reference,status,created_at,updated_at FROM pds_orders ORDER BY created_at DESC LIMIT 100");
     res.json({ok:true,orders:result.rows});
   } catch(e) { console.error(e.message); res.status(500).json({error:"Orders မရရှိပါ။"}); }
+});
+
+app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(req,res)=>{
+  try {
+    if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const key=process.env.GEMINI_API_KEY;
+    if(!key) return res.status(503).json({error:"Render Environment မှာ GEMINI_API_KEY မရှိပါ။"});
+    const code=String(req.params.code||"").slice(0,40);
+    const result=await pool.query("SELECT service,details FROM pds_orders WHERE order_code=$1",[code]);
+    if(!result.rowCount) return res.status(404).json({error:"Order မတွေ့ပါ။"});
+    const order=result.rows[0];
+    if(!/logo/i.test(order.service)) return res.status(400).json({error:"ဒီအော်ဒါက Logo Design မဟုတ်ပါ။"});
+    const brief=String(order.details||"").slice(0,1200);
+    const prompt=[
+      "You are a senior brand identity designer. Create one premium, original, professional logo concept.",
+      "Follow this customer brief carefully and preserve the exact business or brand name if it is provided:",
+      brief,
+      "Design requirements: distinctive simple vector-like mark, clean geometry, balanced negative space, excellent small-size legibility, intentional typography, centered square composition, plain neutral background, no mockup, no watermark, no extra slogans or unrelated text.",
+      "Make the logo itself the clear focal point. Do not include personal contact information."
+    ].join("\n\n");
+    const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent",{
+      method:"POST",
+      headers:{"Content-Type":"application/json","x-goog-api-key":key},
+      body:JSON.stringify({
+        contents:[{role:"user",parts:[{text:prompt}]}],
+        generationConfig:{responseModalities:["TEXT","IMAGE"],candidateCount:1,imageConfig:{aspectRatio:"1:1",imageSize:"1K"}}
+      }),
+      signal:AbortSignal.timeout(120000)
+    });
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok){
+      console.error("Gemini image error",response.status,data?.error?.message);
+      return res.status(502).json({error:response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် သို့မဟုတ် Billing မဖွင့်ရသေးတာ ဖြစ်နိုင်ပါတယ်။":"Gemini Image AI မှ ပုံမရရှိပါ။ API အသုံးပြုခွင့်နဲ့ Billing ကို စစ်ဆေးပါ။"});
+    }
+    const parts=data?.candidates?.[0]?.content?.parts||[];
+    const imagePart=parts.find(part=>part.inlineData?.data||part.inline_data?.data);
+    const imageData=imagePart?.inlineData?.data||imagePart?.inline_data?.data;
+    const mimeType=imagePart?.inlineData?.mimeType||imagePart?.inline_data?.mime_type||"image/png";
+    if(!imageData) return res.status(502).json({error:"Gemini က ပုံမထုတ်ပေးနိုင်ပါ။ Prompt ကို ပြင်ပြီး ပြန်စမ်းပါ။"});
+    res.json({ok:true,imageData,mimeType,model:"gemini-nano-banana-3"});
+  } catch(e) {
+    console.error("Logo generation failed:",e?.message||e);
+    res.status(500).json({error:"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"});
+  }
 });
 
 app.patch("/api/admin/orders/:code",requireAdmin,async(req,res)=>{

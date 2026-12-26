@@ -5,10 +5,10 @@ const statuses=["Received","In Progress","Waiting for Review","Completed","Cance
 async function load(){if(!token){$("msg").textContent="Admin password ထည့်ပါ။";return} $("msg").textContent="Loading…";$("orders").textContent="";try{const r=await fetch("/api/admin/orders",{headers:{"x-admin-password":token}});const d=await r.json();if(!r.ok)throw Error(d.error||"Failed");if(!d.orders.length){$("orders").textContent="အော်ဒါမရှိသေးပါ။"}else d.orders.forEach(o=>{const box=document.createElement("article");box.className="order";const h=document.createElement("h3");h.textContent=o.order_code+" · "+o.customer;const meta=document.createElement("div");meta.className="small";meta.textContent=o.service+" · "+new Date(o.created_at).toLocaleString();const pre=document.createElement("pre");pre.textContent=o.details+(o.reference?"\nReference: "+o.reference:"");const controls=document.createElement("div");controls.className="status";const sel=document.createElement("select");statuses.forEach(s=>{const op=document.createElement("option");op.value=s;op.textContent=s;sel.append(op)});sel.value=o.status;const save=document.createElement("button");save.textContent="Status သိမ်းမယ်";save.addEventListener("click",async()=>{save.disabled=true;try{const x=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code),{method:"PATCH",headers:{"Content-Type":"application/json","x-admin-password":token},body:JSON.stringify({status:sel.value})});const y=await x.json();if(!x.ok)throw Error(y.error);$("msg").textContent=o.order_code+" အခြေအနေ ပြောင်းပြီးပါပြီ။"}catch(e){$("msg").textContent=e.message}finally{save.disabled=false}});controls.append(sel,save);box.append(h,meta,pre,controls);
 const referenceImage=document.createElement("img");referenceImage.alt="Customer တင်ထားသော Reference ပုံ";referenceImage.style.cssText="display:none;width:min(100%,320px);max-height:320px;object-fit:contain;background:#080f1b;border:1px solid #29405c;border-radius:10px;margin:12px 0";
 fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/photo",{headers:{"x-admin-password":token}}).then(async x=>{if(!x.ok)return;const imageResult=await x.json();if(imageResult.photoData){referenceImage.src=imageResult.photoData;referenceImage.style.display="block";const caption=document.createElement("div");caption.className="small";caption.textContent="Customer Reference ပုံ";box.insertBefore(caption,controls);box.insertBefore(referenceImage,controls);}}).catch(()=>{});
-if(/logo/i.test(o.service)){
+if(!/photo editing/i.test(o.service)){
  const tools=document.createElement("section");tools.className="logo-tools";
- const title=document.createElement("b");title.textContent="AI Logo Generator";
- const note=document.createElement("p");note.className="small";note.textContent="AI Model ကို ရွေးပြီး ဒီအော်ဒါရဲ့ Logo နမူနာ ဖန်တီးပါ။ Model အားလုံးက Cloudflare Workers AI quota ကို မျှဝေသုံးပါတယ်။";
+ const title=document.createElement("b");title.textContent="AI Design Generator · "+o.service;
+ const note=document.createElement("p");note.className="small";note.textContent="AI Model ကို ရွေးပြီး ဒီအော်ဒါအတွက် ဒီဇိုင်းနမူနာ ဖန်တီးပါ။ Customer Reference ပုံရှိလျှင် FLUX.2 Klein 9B သို့မဟုတ် FLUX.2 Dev ကို သုံးပါ။ Model အားလုံးက Cloudflare quota ကို မျှဝေသုံးပါတယ်။ AI စာသားကို မပို့မီ စစ်ဆေးပါ။";
  const modelSelect=document.createElement("select");
  modelSelect.setAttribute("aria-label","AI Model ရွေးချယ်ရန်");
  [
@@ -17,7 +17,7 @@ if(/logo/i.test(o.service)){
   ["lucid-origin","Leonardo Lucid Origin · Graphic/စာလုံး"],
   ["flux-schnell","FLUX.1 Schnell · မြန်ဆန်"]
  ].forEach(([value,label])=>{const option=document.createElement("option");option.value=value;option.textContent=label;modelSelect.append(option)});
- const gen=document.createElement("button");gen.type="button";gen.textContent="✨ Generate Logo";
+ const gen=document.createElement("button");gen.type="button";gen.textContent="✨ Generate Design";
  const status=document.createElement("div");status.className="hint";status.setAttribute("role","status");
  const preview=document.createElement("div");
  const actions=document.createElement("div");
@@ -25,14 +25,14 @@ if(/logo/i.test(o.service)){
    if(gen.disabled)return;
    gen.disabled=true;gen.textContent="ဖန်တီးနေပါတယ်…";status.textContent=modelSelect.options[modelSelect.selectedIndex].text+" က Logo ဖန်တီးနေပါတယ်။ ခဏစောင့်ပါ…";preview.replaceChildren();actions.replaceChildren();
    try{
-     const response=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/generate-logo",{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":token},body:JSON.stringify({model:modelSelect.value})});
+     const response=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/generate-design",{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":token},body:JSON.stringify({model:modelSelect.value})});
      const raw=await response.text();
      let data;try{data=JSON.parse(raw)}catch{throw new Error("Server က JSON မဟုတ်တဲ့အဖြေ ပြန်ပို့ပါတယ်။ ခဏစောင့်ပြီး ပြန်စမ်းပါ။")}
      if(!response.ok)throw new Error(data.error||"Logo generation failed");
-     const img=document.createElement("img");img.alt="AI logo concept for order "+o.order_code;img.src="data:"+(data.mimeType||"image/jpeg")+";base64,"+data.imageData;
+     const img=document.createElement("img");img.alt="AI design concept for order "+o.order_code;img.src="data:"+(data.mimeType||"image/jpeg")+";base64,"+data.imageData;
      preview.replaceChildren(img);
-     const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-logo.jpg";link.textContent="Logo ပုံကို သိမ်းရန် ↓";actions.append(link);
-     status.textContent=(data.model||"AI Model")+" ဖြင့် Logo နမူနာ ရရှိပါပြီ။ စာလုံးပေါင်းနဲ့ ဒီဇိုင်းကို စစ်ဆေးပါ။";
+     const link=document.createElement("a");link.href=img.src;link.download=o.order_code+"-design.jpg";link.textContent="Logo ပုံကို သိမ်းရန် ↓";actions.append(link);
+     status.textContent=(data.model||"AI Model")+" ဖြင့် "+(data.designType||"design")+" နမူနာ ရရှိပါပြီ။ စာလုံးပေါင်း၊ အချက်အလက်နဲ့ ဒီဇိုင်းကို စစ်ဆေးပါ။";
      gen.textContent="နောက်တစ်ခု Generate လုပ်မယ်";
    }catch(e){status.textContent=e.message;gen.textContent="ပြန်စမ်းမယ်";}
    finally{gen.disabled=false;}

@@ -191,7 +191,7 @@ app.post("/api/orders/:code/payment",async(req,res)=>{
     const stored=String(found.rows[0].access_key_hash||"");
     if(stored.length!==hash.length||!timingSafeEqual(Buffer.from(stored),Buffer.from(hash)))return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
     const {paymentProof}=req.body||{};
-    if(typeof paymentProof!=="string"||paymentProof.length>2800000||!/^data:image\\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(paymentProof))return res.status(400).json({error:"Receipt ပုံကို JPEG/PNG/WEBP အဖြစ် 2MB အောက် တင်ပါ။"});
+    if(typeof paymentProof!=="string"||paymentProof.length>2800000||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(paymentProof))return res.status(400).json({error:"Receipt ပုံကို JPEG/PNG/WEBP အဖြစ် 2MB အောက် တင်ပါ။"});
     await pool.query("UPDATE pds_orders SET payment_proof=$1,payment_status='Pending Review',updated_at=NOW() WHERE order_code=$2",[paymentProof,code]);
     res.json({ok:true,paymentStatus:"Pending Review"});
   }catch(e){console.error("Payment proof save failed:",e.message);res.status(500).json({error:"Payment Receipt သိမ်းမရပါ။"});}

@@ -4,7 +4,7 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 
 const { Pool } = pg;
@@ -47,6 +47,10 @@ if (pool) {
     `);
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS photo_data TEXT");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS photo_mime VARCHAR(40)");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS access_key_hash VARCHAR(64)");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_data TEXT");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_mime VARCHAR(40)");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_updated_at TIMESTAMPTZ");
     dbReady = true;
   } catch (e) {
     dbError = e.message;
@@ -94,11 +98,13 @@ app.post("/api/orders",orderLimiter,async(req,res)=>{
     }
     if(/photo editing/i.test(service)&&!photoData) return res.status(400).json({error:"Photo Editing အော်ဒါအတွက် ပြင်ဆင်လိုသောပုံကို တင်ပေးပါ။"});
     const code="PDS-"+Date.now().toString(36).toUpperCase()+"-"+Math.random().toString(36).slice(2,6).toUpperCase();
+    const accessKey=randomBytes(24).toString("base64url");
+    const accessHash=createHash("sha256").update(accessKey).digest("hex");
     const result=await pool.query(
-      "INSERT INTO pds_orders(order_code,customer,service,details,reference,photo_data,photo_mime) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING order_code,status,created_at",
-      [code,customer.trim(),service.trim(),details.trim(),reference.trim()||null,photoData||null,photoMime||null]
+      "INSERT INTO pds_orders(order_code,customer,service,details,reference,photo_data,photo_mime,access_key_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING order_code,status,created_at",
+      [code,customer.trim(),service.trim(),details.trim(),reference.trim()||null,photoData||null,photoMime||null,accessHash]
     );
-    res.status(201).json({ok:true,order:result.rows[0]});
+    res.status(201).json({ok:true,order:result.rows[0],accessKey});
   } catch(e) {
     console.error("Order save failed:",e.message);
     res.status(500).json({error:"အော်ဒါသိမ်းဆည်းရာမှာ အမှားဖြစ်နေပါတယ်။"});
@@ -114,6 +120,24 @@ app.get("/api/orders/:code",async(req,res)=>{
     if(!result.rowCount) return res.status(404).json({error:"အော်ဒါနံပါတ် မတွေ့ပါ။"});
     res.json({ok:true,order:result.rows[0]});
   } catch(e) { console.error(e.message); res.status(500).json({error:"အခြေအနေ စစ်ဆေးမရပါ။"}); }
+});
+
+app.get("/api/orders/:code/customer",async(req,res)=>{
+  try {
+    if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const code=String(req.params.code||"").slice(0,40);
+    const supplied=String(req.get("x-order-access-key")||"");
+    if(supplied.length<20||supplied.length>100)return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
+    const hash=createHash("sha256").update(supplied).digest("hex");
+    const result=await pool.query("SELECT order_code,status,updated_at,access_key_hash,result_data,result_mime FROM pds_orders WHERE order_code=$1",[code]);
+    if(!result.rowCount)return res.status(404).json({error:"အော်ဒါနံပါတ် မတွေ့ပါ။"});
+    const order=result.rows[0];
+    const stored=String(order.access_key_hash||"");
+    const valid=stored.length===hash.length&&timingSafeEqual(Buffer.from(stored),Buffer.from(hash));
+    if(!valid)return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
+    res.set("Cache-Control","no-store");
+    res.json({ok:true,order:{order_code:order.order_code,status:order.status,updated_at:order.updated_at,hasResult:Boolean(order.result_data),resultData:order.result_data||null,resultMime:order.result_mime||"image/jpeg"}});
+  }catch(e){console.error("Customer order lookup failed:",e.message);res.status(500).json({error:"အော်ဒါအချက်အလက် ဖတ်မရပါ။"});}
 });
 
 app.get("/api/admin/orders",requireAdmin,async(_req,res)=>{
@@ -181,7 +205,8 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(
     }
     const imageData=data?.result?.image;
     if(typeof imageData!=="string"||!imageData) return res.status(502).json({error:"AI က ပုံမပြန်ပေးပါ။ တခြား Model ရွေးပြီး ပြန်စမ်းပါ။"});
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:config.name});
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:config.name,savedForCustomer:true});
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
     const msg=e?.name==="TimeoutError"?"AI က အချိန်ကြာနေပါတယ်။ နောက်တစ်ကြိမ် ပြန်စမ်းပါ။":"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။";
@@ -239,7 +264,8 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,logoLimiter,asyn
     if(!response.ok||data?.success===false){console.error("Cloudflare design error",response.status,JSON.stringify(data?.errors||data?.messages||{}).slice(0,300));return res.status(502).json({error:response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":response.status===401||response.status===403?"Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။":"AI Model က ဒီဒီဇိုင်းကို မထုတ်ပေးနိုင်ပါ။ နောက် Model တစ်ခု ရွေးပြီး စမ်းပါ။"});}
     const imageData=data?.result?.image;
     if(typeof imageData!=="string"||!imageData)return res.status(502).json({error:"AI က ပုံမပြန်ပေးပါ။ နောက် Model တစ်ခု ရွေးပြီး စမ်းပါ။"});
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:config.name,designType:kind});
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:config.name,designType:kind,savedForCustomer:true});
   }catch(e){console.error("Design generation failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"});}
 });
 
@@ -278,7 +304,9 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,photoEditLim
     if(!response.ok||data?.success===false){console.error("Photo edit provider error",response.status,JSON.stringify(data?.errors||{}).slice(0,250));return res.status(502).json({error:response.status===429?"AI quota ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Model က ပုံပြင်မပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"});}
     const imageData=data?.result?.image;
     if(typeof imageData!=="string"||!imageData)return res.status(502).json({error:"AI က ပြင်ပြီးပုံ မပြန်ပေးပါ။"});
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:"FLUX.2 Klein 9B"});
+    const code=String(req.params.code||"").slice(0,40);
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),updated_at=NOW() WHERE order_code=$3",[imageData,"image/jpeg",code]);
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:"FLUX.2 Klein 9B",savedForCustomer:true});
   }catch(e){console.error("Photo edit failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"Photo Edit Server အမှားဖြစ်နေပါတယ်။"});}
 });
 

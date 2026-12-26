@@ -23,6 +23,7 @@ const orderLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:"dr
 async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="klein-9b",referenceData=null}) {
   const models={
     "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"},
+    "klein-4b":{id:"@cf/black-forest-labs/flux-2-klein-4b",name:"FLUX.2 Klein 4B",kind:"multipart"},
     "flux2-dev":{id:"@cf/black-forest-labs/flux-2-dev",name:"FLUX.2 Dev",kind:"multipart"},
     "lucid-origin":{id:"@cf/leonardo/lucid-origin",name:"Leonardo Lucid Origin",kind:"json"},
     "flux-schnell":{id:"@cf/black-forest-labs/flux-1-schnell",name:"FLUX.1 Schnell",kind:"json"}

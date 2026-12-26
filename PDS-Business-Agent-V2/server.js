@@ -96,6 +96,17 @@ app.post("/api/orders",orderLimiter,async(req,res)=>{
   }
 });
 
+
+app.get("/api/orders/:code",async(req,res)=>{
+  try {
+    if(!pool||!dbReady) return res.status(503).json({error:"Order Database မချိတ်ဆက်ရသေးပါ။"});
+    const code=String(req.params.code||"").slice(0,40);
+    const result=await pool.query("SELECT order_code,status,created_at,updated_at FROM pds_orders WHERE order_code=$1",[code]);
+    if(!result.rowCount) return res.status(404).json({error:"အော်ဒါနံပါတ် မတွေ့ပါ။"});
+    res.json({ok:true,order:result.rows[0]});
+  } catch(e) { console.error(e.message); res.status(500).json({error:"အခြေအနေ စစ်ဆေးမရပါ။"}); }
+});
+
 app.get("/api/admin/orders",requireAdmin,async(_req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});

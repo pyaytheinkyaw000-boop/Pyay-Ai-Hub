@@ -19,7 +19,6 @@ app.use(express.static(path.join(__dirname,"public")));
 
 const limiter = rateLimit({windowMs:60000,limit:8,standardHeaders:"draft-8",legacyHeaders:false});
 const orderLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:"draft-8",legacyHeaders:false});
-const logoLimiter = rateLimit({windowMs:60*60*1000,limit:3,standardHeaders:"draft-8",legacyHeaders:false,handler:(_req,res)=>res.status(429).json({error:"တစ်နာရီအတွင်း AI ပုံထုတ်ခွင့် ၃ ကြိမ် ပြည့်ပါပြီ။ နောက်တစ်နာရီမှ ပြန်စမ်းပါ။"})});
 const pool = process.env.DATABASE_URL ? new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized:false },
@@ -148,7 +147,7 @@ app.get("/api/admin/orders",requireAdmin,async(_req,res)=>{
   } catch(e) { console.error(e.message); res.status(500).json({error:"Orders မရရှိပါ။"}); }
 });
 
-app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(req,res)=>{
+app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -215,7 +214,7 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(
 });
 
 
-app.post("/api/admin/orders/:code/generate-design",requireAdmin,logoLimiter,async(req,res)=>{
+app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID,apiToken=process.env.CLOUDFLARE_API_TOKEN;
@@ -269,7 +268,6 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,logoLimiter,asyn
   }catch(e){console.error("Design generation failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"});}
 });
 
-const photoEditLimiter=rateLimit({windowMs:60*60*1000,limit:2,standardHeaders:"draft-8",legacyHeaders:false,handler:(_req,res)=>res.status(429).json({error:"Photo Edit AI အသုံးပြုခွင့် တစ်နာရီအတွင်း ၂ ကြိမ် ပြည့်ပါပြီ။ နောက်တစ်နာရီမှ ပြန်စမ်းပါ။"})});
 
 app.get("/api/admin/orders/:code/photo",requireAdmin,async(req,res)=>{
   try{
@@ -280,7 +278,7 @@ app.get("/api/admin/orders/:code/photo",requireAdmin,async(req,res)=>{
   }catch(e){console.error("Photo read failed:",e.message);res.status(500).json({error:"ပုံဖတ်မရပါ။"});}
 });
 
-app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,photoEditLimiter,async(req,res)=>{
+app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,res)=>{
   try{
     if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
     const accountId=process.env.CLOUDFLARE_ACCOUNT_ID,apiToken=process.env.CLOUDFLARE_API_TOKEN;

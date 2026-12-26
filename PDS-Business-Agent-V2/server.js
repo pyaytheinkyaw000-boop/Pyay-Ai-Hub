@@ -204,14 +204,14 @@ app.get("/api/orders/:code/customer",async(req,res)=>{
     const supplied=String(req.get("x-order-access-key")||"");
     if(supplied.length<20||supplied.length>100)return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
     const hash=createHash("sha256").update(supplied).digest("hex");
-    const result=await pool.query("SELECT order_code,status,updated_at,access_key_hash,result_data,result_mime FROM pds_orders WHERE order_code=$1",[code]);
+    const result=await pool.query("SELECT order_code,status,updated_at,access_key_hash,result_data,result_mime,payment_method,payment_status FROM pds_orders WHERE order_code=$1",[code]);
     if(!result.rowCount)return res.status(404).json({error:"အော်ဒါနံပါတ် မတွေ့ပါ။"});
     const order=result.rows[0];
     const stored=String(order.access_key_hash||"");
     const valid=stored.length===hash.length&&timingSafeEqual(Buffer.from(stored),Buffer.from(hash));
     if(!valid)return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
     res.set("Cache-Control","no-store");
-    res.json({ok:true,order:{order_code:order.order_code,status:order.status,updated_at:order.updated_at,hasResult:Boolean(order.result_data),resultData:order.result_data||null,resultMime:order.result_mime||"image/jpeg"}});
+    res.json({ok:true,order:{order_code:order.order_code,status:order.status,updated_at:order.updated_at,hasResult:Boolean(order.result_data),resultData:order.result_data||null,resultMime:order.result_mime||"image/jpeg",paymentMethod:order.payment_method||null,paymentStatus:order.payment_status||"Not Submitted"}});
   }catch(e){console.error("Customer order lookup failed:",e.message);res.status(500).json({error:"အော်ဒါအချက်အလက် ဖတ်မရပါ။"});}
 });
 

@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://pds-business-agent-nfjg.onrender.com/sitemap.xml

@@ -1,6 +1,12 @@
-PDS BUSINESS AGENT V2.1
+PDS BUSINESS AGENT V2.2
 
-Deploy settings:
+WEBSITE:
+https://pds-business-agent-nfjg.onrender.com
+
+ADMIN DASHBOARD:
+https://pds-business-agent-nfjg.onrender.com/admin.html
+
+DEPLOY SETTINGS:
 Build command: npm install
 Start command: npm start
 Node: 20+
@@ -12,7 +18,7 @@ RENDER ENVIRONMENT VARIABLES:
 - ADMIN_PASSWORD = a long, unique password for the private admin page
 
 DATABASE SETUP:
-1. Open https://dashboard.render.com and create a PostgreSQL database.
+1. Open https://dashboard.render.com and create a PostgreSQL database. Check the current plan and price before creating it; do not assume database hosting is free.
 2. Choose a region close to your web service when possible.
 3. Copy its Internal Database URL (keep it private).
 4. Open the pds-business-agent Web Service > Environment.
@@ -29,8 +35,8 @@ ORDER FLOW:
 - Allowed statuses: Received, In Progress, Waiting for Review, Completed, Cancelled.
 
 SECURITY:
-- Never commit .env or share API keys, database URLs, or admin passwords.
-- Use a unique admin password and do not reuse your email password.
+- Never commit .env or share API keys, database URLs, or admin passwords in chat.
+- Use a unique admin password and do not reuse an email password.
 - The admin page is not linked in public navigation; protect the URL and credentials.
 - This starter has basic password protection for admin APIs. Before scaling to multiple staff or a large public service, add individual accounts, audit logs, backups, and stronger access controls.
 - Render free web services may sleep and have limitations. Database availability, backups, and pricing depend on the selected Render database plan. Check the dashboard before creating paid resources.

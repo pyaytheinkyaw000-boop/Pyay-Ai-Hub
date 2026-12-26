@@ -30,7 +30,7 @@ app.post("/api/agent",limiter,async(req,res)=>{
   try{
     const {task,input}=req.body||{};
     if(!Object.hasOwn(prompts,task)) return res.status(400).json({error:"လုပ်ဆောင်ချက်ကို ရွေးချယ်ပါ။"});
-    if(typeof input!=="string"||!input.trim()||input.length>5000) return res.status(400).json({error:"စာသားဖြည့်ပါ (အများဆုံး ၅,၀၀၀ characters)။"});
+    if(typeof input!=="string"||!input.trim()||input.length>5000) return res.status(400).json({error:"စာသားဖြည့်ပါ (အများဆုံး ၅,၀၀၀ characters)。"});
     const key=process.env.GEMINI_API_KEY;
     if(!key) return res.status(503).json({error:"Server Environment မှာ GEMINI_API_KEY မထည့်ရသေးပါ။"});
     const response=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`,{
@@ -45,5 +45,7 @@ app.post("/api/agent",limiter,async(req,res)=>{
     res.json({ok:true,output,model:data.modelVersion||MODEL});
   }catch(e){console.error(e?.message||e);res.status(500).json({error:"Server ချိတ်ဆက်မှုအမှား။"});}
 });
-app.get("*",(req,res,next)=>req.path.startsWith("/api/")?next():res.sendFile(path.join(__dirname,"public","index.html")));
+
+// Express 5 requires a named wildcard parameter for a catch-all route.
+app.get("/{*splat}",(req,res,next)=>req.path.startsWith("/api/")?next():res.sendFile(path.join(__dirname,"public","index.html")));
 app.listen(PORT,()=>console.log("PDS Business Agent running on",PORT));

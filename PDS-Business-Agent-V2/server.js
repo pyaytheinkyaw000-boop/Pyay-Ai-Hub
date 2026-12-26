@@ -189,6 +189,60 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,logoLimiter,async(
   }
 });
 
+
+app.post("/api/admin/orders/:code/generate-design",requireAdmin,logoLimiter,async(req,res)=>{
+  try {
+    if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const accountId=process.env.CLOUDFLARE_ACCOUNT_ID,apiToken=process.env.CLOUDFLARE_API_TOKEN;
+    if(!accountId||!apiToken) return res.status(503).json({error:"Cloudflare ချိတ်ဆက်မှု မပြည့်စုံသေးပါ။"});
+    const models={
+      "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"},
+      "flux2-dev":{id:"@cf/black-forest-labs/flux-2-dev",name:"FLUX.2 Dev",kind:"multipart"},
+      "lucid-origin":{id:"@cf/leonardo/lucid-origin",name:"Leonardo Lucid Origin",kind:"json"},
+      "flux-schnell":{id:"@cf/black-forest-labs/flux-1-schnell",name:"FLUX.1 Schnell",kind:"json"}
+    };
+    const chosen=typeof req.body?.model==="string"?req.body.model:"klein-9b";
+    const config=models[chosen];
+    if(!config) return res.status(400).json({error:"AI Model ရွေးချယ်မှု မမှန်ပါ။"});
+    const code=String(req.params.code||"").slice(0,40);
+    const result=await pool.query("SELECT service,details,photo_data,photo_mime FROM pds_orders WHERE order_code=$1",[code]);
+    if(!result.rowCount) return res.status(404).json({error:"Order မတွေ့ပါ။"});
+    const order=result.rows[0];
+    if(/photo editing/i.test(order.service)) return res.status(400).json({error:"Photo Editing အတွက် AI Photo Editor ကို သုံးပါ။"});
+    const service=String(order.service||"").toLowerCase();
+    const kind=/poster/i.test(service)?"poster":/social/i.test(service)?"social media": "logo";
+    const brief=String(order.details||"").slice(0,1200);
+    const style=kind==="poster"
+      ?"Create a polished promotional poster layout with a strong visual hierarchy, a clear central subject, attractive background and intentional empty space for later text placement. Do not invent prices, dates, phone numbers or claims."
+      :kind==="social media"
+      ?"Create a polished social media promotional graphic, optimized for a square feed post, with clear visual hierarchy, brand-consistent colors and intentional empty space for later text placement. Do not invent prices, dates, phone numbers or claims."
+      :"Create a distinctive professional brand logo with clean vector-like geometry, refined typography, balanced negative space, strong contrast and legibility at small sizes. Centered square composition on a plain neutral background; no mockup or watermark.";
+    const prompt=["Create an original "+kind+" design concept for Pyay Design Studio's customer brief:",brief,style,
+      "Use any uploaded reference image only as visual guidance for subject, product or preferred style. Do not copy protected logos or add unrelated text. Text rendered inside AI images may contain errors; keep lettering minimal and verify it before delivery."].join("\n\n");
+    const url="https://api.cloudflare.com/client/v4/accounts/"+encodeURIComponent(accountId)+"/ai/run/"+config.id;
+    let requestOptions;
+    if(config.kind==="multipart"){
+      const form=new FormData();form.append("prompt",prompt);form.append("width","1024");form.append("height","1024");
+      if(chosen==="flux2-dev")form.append("steps","25");
+      if(order.photo_data){
+        const match=order.photo_data.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+        if(match)form.append("input_image_0",new Blob([Buffer.from(match[2],"base64")],{type:match[1]}),"customer-reference");
+      }
+      requestOptions={method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)};
+    }else{
+      if(order.photo_data)return res.status(400).json({error:"Reference ပုံပါသောအော်ဒါအတွက် FLUX.2 Klein 9B သို့မဟုတ် FLUX.2 Dev ကို ရွေးပါ။"});
+      const input=chosen==="lucid-origin"?{prompt,width:1024,height:1024,num_steps:20,guidance:4.5}:{prompt,steps:4};
+      requestOptions={method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(120000)};
+    }
+    const response=await fetch(url,requestOptions);const raw=await response.text();let data;
+    try{data=JSON.parse(raw)}catch{console.error("Cloudflare design non-JSON",response.status,raw.slice(0,180));return res.status(502).json({error:response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Provider က စာသား Error ပြန်ပို့ပါတယ်။ ခဏနောက်ပြန်စမ်းပါ။"});}
+    if(!response.ok||data?.success===false){console.error("Cloudflare design error",response.status,JSON.stringify(data?.errors||data?.messages||{}).slice(0,300));return res.status(502).json({error:response.status===429?"AI အသုံးပြုမှုကန့်သတ်ချက် ပြည့်နေပါတယ်။ နောက်မှပြန်စမ်းပါ။":response.status===401||response.status===403?"Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။":"AI Model က ဒီဒီဇိုင်းကို မထုတ်ပေးနိုင်ပါ။ နောက် Model တစ်ခု ရွေးပြီး စမ်းပါ။"});}
+    const imageData=data?.result?.image;
+    if(typeof imageData!=="string"||!imageData)return res.status(502).json({error:"AI က ပုံမပြန်ပေးပါ။ နောက် Model တစ်ခု ရွေးပြီး စမ်းပါ။"});
+    res.json({ok:true,imageData,mimeType:"image/jpeg",model:config.name,designType:kind});
+  }catch(e){console.error("Design generation failed:",e?.message||e);res.status(500).json({error:e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"});}
+});
+
 const photoEditLimiter=rateLimit({windowMs:60*60*1000,limit:2,standardHeaders:"draft-8",legacyHeaders:false,handler:(_req,res)=>res.status(429).json({error:"Photo Edit AI အသုံးပြုခွင့် တစ်နာရီအတွင်း ၂ ကြိမ် ပြည့်ပါပြီ။ နောက်တစ်နာရီမှ ပြန်စမ်းပါ။"})});
 
 app.get("/api/admin/orders/:code/photo",requireAdmin,async(req,res)=>{

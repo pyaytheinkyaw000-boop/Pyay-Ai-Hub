@@ -105,6 +105,9 @@ if (pool) {
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_data TEXT");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_mime VARCHAR(40)");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_updated_at TIMESTAMPTZ");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS payment_proof TEXT");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS payment_status VARCHAR(24) NOT NULL DEFAULT 'Not Submitted'");
     dbReady = true;
   } catch (e) {
     dbError = e.message;
@@ -140,7 +143,8 @@ app.get("/api/health",(_req,res)=>res.json({
 app.post("/api/orders",orderLimiter,async(req,res)=>{
   try {
     if (!pool || !dbReady) return res.status(503).json({error:"Order Database မချိတ်ဆက်ရသေးပါ။ Telegram မှ တိုက်ရိုက်ဆက်သွယ်ပါ။"});
-    const {customer,service,details,reference="",photoData="",photoMime=""}=req.body||{};
+    const {customer,service,details,reference="",photoData="",photoMime="",paymentMethod=""}=req.body||{};
+    if(!["KBZPay","AYAPay"].includes(paymentMethod))return res.status(400).json({error:"KBZPay သို့မဟုတ် AYA Pay ကို ရွေးပါ။"});
     if(typeof customer!=="string"||!customer.trim()||customer.length>80||
        typeof service!=="string"||!service.trim()||service.length>80||
        typeof details!=="string"||!details.trim()||details.length>1500||
@@ -155,8 +159,8 @@ app.post("/api/orders",orderLimiter,async(req,res)=>{
     const accessKey=randomBytes(24).toString("base64url");
     const accessHash=createHash("sha256").update(accessKey).digest("hex");
     const result=await pool.query(
-      "INSERT INTO pds_orders(order_code,customer,service,details,reference,photo_data,photo_mime,access_key_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING order_code,status,created_at",
-      [code,customer.trim(),service.trim(),details.trim(),reference.trim()||null,photoData||null,photoMime||null,accessHash]
+      "INSERT INTO pds_orders(order_code,customer,service,details,reference,photo_data,photo_mime,access_key_hash,payment_method) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING order_code,status,created_at,payment_method",
+      [code,customer.trim(),service.trim(),details.trim(),reference.trim()||null,photoData||null,photoMime||null,accessHash,paymentMethod]
     );
     res.status(201).json({ok:true,order:result.rows[0],accessKey});
   } catch(e) {
@@ -174,6 +178,23 @@ app.get("/api/orders/:code",async(req,res)=>{
     if(!result.rowCount) return res.status(404).json({error:"အော်ဒါနံပါတ် မတွေ့ပါ။"});
     res.json({ok:true,order:result.rows[0]});
   } catch(e) { console.error(e.message); res.status(500).json({error:"အခြေအနေ စစ်ဆေးမရပါ။"}); }
+});
+
+app.post("/api/orders/:code/payment",async(req,res)=>{
+  try{
+    if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const code=String(req.params.code||"").slice(0,40), supplied=String(req.get("x-order-access-key")||"");
+    if(supplied.length<20||supplied.length>100)return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
+    const hash=createHash("sha256").update(supplied).digest("hex");
+    const found=await pool.query("SELECT access_key_hash,payment_method FROM pds_orders WHERE order_code=$1",[code]);
+    if(!found.rowCount)return res.status(404).json({error:"Order မတွေ့ပါ။"});
+    const stored=String(found.rows[0].access_key_hash||"");
+    if(stored.length!==hash.length||!timingSafeEqual(Buffer.from(stored),Buffer.from(hash)))return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
+    const {paymentProof}=req.body||{};
+    if(typeof paymentProof!=="string"||paymentProof.length>2800000||!/^data:image\\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(paymentProof))return res.status(400).json({error:"Receipt ပုံကို JPEG/PNG/WEBP အဖြစ် 2MB အောက် တင်ပါ။"});
+    await pool.query("UPDATE pds_orders SET payment_proof=$1,payment_status='Pending Review',updated_at=NOW() WHERE order_code=$2",[paymentProof,code]);
+    res.json({ok:true,paymentStatus:"Pending Review"});
+  }catch(e){console.error("Payment proof save failed:",e.message);res.status(500).json({error:"Payment Receipt သိမ်းမရပါ။"});}
 });
 
 app.get("/api/orders/:code/customer",async(req,res)=>{
@@ -197,7 +218,7 @@ app.get("/api/orders/:code/customer",async(req,res)=>{
 app.get("/api/admin/orders",requireAdmin,async(_req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
-    const result=await pool.query("SELECT order_code,customer,service,details,reference,status,created_at,updated_at FROM pds_orders ORDER BY created_at DESC LIMIT 100");
+    const result=await pool.query("SELECT order_code,customer,service,details,reference,status,created_at,updated_at,payment_method,payment_status,(payment_proof IS NOT NULL) AS has_payment_proof FROM pds_orders ORDER BY created_at DESC LIMIT 100");
     res.json({ok:true,orders:result.rows});
   } catch(e) { console.error(e.message); res.status(500).json({error:"Orders မရရှိပါ။"}); }
 });
@@ -303,6 +324,24 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,re
     const msg=e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"Photo Edit Server အမှားဖြစ်နေပါတယ်။";
     res.status(e?.status||500).json({error:e?.message||msg,modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});
   }
+});
+
+app.get("/api/admin/orders/:code/payment-proof",requireAdmin,async(req,res)=>{
+  try{
+    const result=await pool.query("SELECT payment_proof FROM pds_orders WHERE order_code=$1",[String(req.params.code||"").slice(0,40)]);
+    if(!result.rowCount||!result.rows[0].payment_proof)return res.status(404).json({error:"Payment Receipt မတင်ရသေးပါ။"});
+    res.set("Cache-Control","no-store");res.json({ok:true,paymentProof:result.rows[0].payment_proof});
+  }catch(e){console.error(e.message);res.status(500).json({error:"Receipt ဖတ်မရပါ။"});}
+});
+
+app.patch("/api/admin/orders/:code/payment",requireAdmin,async(req,res)=>{
+  try{
+    const status=req.body?.paymentStatus;
+    if(!["Approved","Rejected"].includes(status))return res.status(400).json({error:"Payment Status မမှန်ပါ။"});
+    const result=await pool.query("UPDATE pds_orders SET payment_status=$1,updated_at=NOW() WHERE order_code=$2 AND payment_proof IS NOT NULL RETURNING order_code,payment_status",[status,String(req.params.code||"").slice(0,40)]);
+    if(!result.rowCount)return res.status(404).json({error:"Receipt မရှိသေးပါ သို့မဟုတ် Order မတွေ့ပါ။"});
+    res.json({ok:true,order:result.rows[0]});
+  }catch(e){console.error(e.message);res.status(500).json({error:"Payment Status မပြောင်းနိုင်ပါ။"});}
 });
 
 app.post("/api/admin/orders/:code/reset-access-key",requireAdmin,async(req,res)=>{

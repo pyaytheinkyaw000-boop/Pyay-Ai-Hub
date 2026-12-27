@@ -359,8 +359,8 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
       "Use any uploaded reference image only as visual guidance for subject, product or preferred style. Do not copy protected logos or add unrelated text. Text rendered inside AI images may contain errors; keep lettering minimal and verify it before delivery."].filter(Boolean).join("\n\n");
     const generated=await runImageWithFreeFallback({accountId,apiToken,prompt,preferredModel:chosen,referenceData:order.photo_data});
     const imageData=generated.imageData;
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/jpeg","Waiting for Review",code]);
-    res.json({ok:true,imageData,mimeType:generated.mimeType||"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/png","Waiting for Review",code]);
+    res.json({ok:true,imageData,mimeType:generated.mimeType||"image/png",model:generated.model,designType:kind,savedForCustomer:true});
 });
 
 

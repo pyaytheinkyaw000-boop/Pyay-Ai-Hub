@@ -13,6 +13,30 @@ const copyKey=document.createElement("button");copyKey.type="button";copyKey.tex
 copyKey.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(keyValue.value);keyNote.textContent="Copy လုပ်ပြီးပါပြီ။ Customer ထံ လုံခြုံစွာပေးပါ။";}catch(e){keyNote.textContent="Copy မရပါ။ Key ကို ကိုယ်တိုင်ရွေးပြီး Copy လုပ်ပါ။";keyValue.focus();keyValue.select();}});
 keyButton.addEventListener("click",async()=>{if(!confirm("Access Key အသစ်ထုတ်မလား။ အဟောင်း Key က အလုပ်မလုပ်တော့ပါ။"))return;keyButton.disabled=true;keyButton.textContent="ထုတ်နေပါတယ်…";try{const response=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/reset-access-key",{method:"POST",headers:{"x-admin-password":token}});const data=await response.json();if(!response.ok)throw Error(data.error||"Key ထုတ်မရပါ။");keyValue.value=data.accessKey;keyPanel.style.display="block";keyNote.textContent="Key အသစ်ထုတ်ပြီးပါပြီ။ ဒီတစ်ကြိမ်ပဲ ပြသပါမယ်။ Customer ကိုပေးပြီး သိမ်းခိုင်းပါ။";}catch(e){keyNote.textContent=e.message;}finally{keyButton.disabled=false;keyButton.textContent="Access Key အသစ်ထုတ်ရန်";}});
 keyPanel.append(keyNote,keyValue,copyKey);box.append(h,meta,pre,controls,keyButton,keyPanel);
+ const manualTools=document.createElement("section");manualTools.className="logo-tools";
+ const manualTitle=document.createElement("b");manualTitle.textContent="Manual Design Upload · ကိုယ်တိုင်ဆွဲထားသော Design ပို့ရန်";
+ const manualNote=document.createElement("p");manualNote.className="small";manualNote.textContent="Canva / Photoshop စသည်ဖြင့် အပြင်မှာ ဆွဲပြီး JPG, PNG, WEBP သို့မဟုတ် PDF ဖိုင်ကို ဒီနေရာကနေ Customer Portal သို့ တိုက်ရိုက်ပို့နိုင်ပါတယ်။ ဖိုင်အရွယ်အစား 4MB အောက်ဖြစ်ရပါမယ်။ တင်ပြီးသည်နှင့် Order ကို Completed အဖြစ် ပြောင်းပါမည်။";
+ const manualFile=document.createElement("input");manualFile.type="file";manualFile.accept="image/jpeg,image/png,image/webp,application/pdf";manualFile.style.display="block";manualFile.style.width="100%";manualFile.style.margin="10px 0";
+ const manualStatus=document.createElement("div");manualStatus.className="hint";manualStatus.setAttribute("role","status");
+ const manualUpload=document.createElement("button");manualUpload.type="button";manualUpload.textContent=o.has_result?"Design အသစ် Upload / အစားထိုးရန်":"ပြီးစီးသော Design ကို Customer ထံပို့ရန်";
+ manualUpload.addEventListener("click",async()=>{
+  const file=manualFile.files&&manualFile.files[0];
+  if(!file){manualStatus.textContent="ပို့မည့် Design ဖိုင်ကို အရင်ရွေးပါ။";return}
+  if(file.size>4*1024*1024){manualStatus.textContent="ဖိုင်အရွယ်အစား 4MB အောက်ဖြစ်ရပါမယ်။";return}
+  if(!["image/jpeg","image/png","image/webp","application/pdf"].includes(file.type)){manualStatus.textContent="JPG, PNG, WEBP သို့မဟုတ် PDF ဖိုင်ကိုသာ တင်နိုင်ပါတယ်။";return}
+  if(o.has_result&&!confirm("ယခင် Design ကို ဖိုင်အသစ်ဖြင့် အစားထိုးမလား။"))return;
+  manualUpload.disabled=true;manualStatus.textContent="Design ဖိုင်ကို Website ထဲသို့ ပို့နေပါတယ်…";
+  try{
+   const fileData=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("ဖိုင်ဖတ်မရပါ။"));reader.readAsDataURL(file)});
+   const response=await fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/upload-result",{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":token},body:JSON.stringify({fileData,fileName:file.name})});
+   const data=await response.json();if(!response.ok)throw new Error(data.error||"Upload မအောင်မြင်ပါ။");
+   manualStatus.textContent="အောင်မြင်ပါပြီ။ Customer က Order ID + Access Key ဖြင့် Website မှာ ကြည့်ပြီး Download လုပ်နိုင်ပါပြီ။";
+   sel.value="Completed";o.has_result=true;manualUpload.textContent="Design အသစ် Upload / အစားထိုးရန်";
+   $("msg").textContent=o.order_code+" · Design Customer Portal သို့ ပို့ပြီးပါပြီ။";
+  }catch(e){manualStatus.textContent=e.message}
+  finally{manualUpload.disabled=false}
+ });
+ manualTools.append(manualTitle,manualNote,manualFile,manualUpload,manualStatus);box.append(manualTools);
 const referenceImage=document.createElement("img");referenceImage.alt="Customer တင်ထားသော Reference ပုံ";referenceImage.style.cssText="display:none;width:min(100%,320px);max-height:320px;object-fit:contain;background:#080f1b;border:1px solid #29405c;border-radius:10px;margin:12px 0";
 fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/photo",{headers:{"x-admin-password":token}}).then(async x=>{if(!x.ok)return;const imageResult=await x.json();if(imageResult.photoData){referenceImage.src=imageResult.photoData;referenceImage.style.display="block";const caption=document.createElement("div");caption.className="small";caption.textContent="Customer Reference ပုံ";box.insertBefore(caption,controls);box.insertBefore(referenceImage,controls);}}).catch(()=>{});
 if(!/photo editing/i.test(o.service)){

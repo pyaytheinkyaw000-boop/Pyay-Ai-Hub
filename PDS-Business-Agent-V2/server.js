@@ -162,6 +162,7 @@ if (pool) {
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS access_key_hash VARCHAR(64)");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_data TEXT");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_mime VARCHAR(40)");
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_filename VARCHAR(180)");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_updated_at TIMESTAMPTZ");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)");
     await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS payment_proof TEXT");
@@ -262,23 +263,41 @@ app.get("/api/orders/:code/customer",async(req,res)=>{
     const supplied=String(req.get("x-order-access-key")||"");
     if(supplied.length<20||supplied.length>100)return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
     const hash=createHash("sha256").update(supplied).digest("hex");
-    const result=await pool.query("SELECT order_code,service,status,updated_at,access_key_hash,result_data,result_mime,payment_method,payment_status FROM pds_orders WHERE order_code=$1",[code]);
+    const result=await pool.query("SELECT order_code,service,status,updated_at,access_key_hash,result_data,result_mime,result_filename,payment_method,payment_status FROM pds_orders WHERE order_code=$1",[code]);
     if(!result.rowCount)return res.status(404).json({error:"အော်ဒါနံပါတ် မတွေ့ပါ။"});
     const order=result.rows[0];
     const stored=String(order.access_key_hash||"");
     const valid=stored.length===hash.length&&timingSafeEqual(Buffer.from(stored),Buffer.from(hash));
     if(!valid)return res.status(401).json({error:"Order Access Key မမှန်ပါ။"});
     res.set("Cache-Control","no-store");
-    res.json({ok:true,order:{order_code:order.order_code,service:order.service,status:order.status,updated_at:order.updated_at,hasResult:Boolean(order.result_data),resultData:order.result_data||null,resultMime:order.result_mime||"image/jpeg",paymentMethod:order.payment_method||null,paymentStatus:order.payment_status||"Not Submitted"}});
+    res.json({ok:true,order:{order_code:order.order_code,service:order.service,status:order.status,updated_at:order.updated_at,hasResult:Boolean(order.result_data),resultData:order.result_data||null,resultMime:order.result_mime||"image/jpeg",resultFilename:order.result_filename||null,paymentMethod:order.payment_method||null,paymentStatus:order.payment_status||"Not Submitted"}});
   }catch(e){console.error("Customer order lookup failed:",e.message);res.status(500).json({error:"အော်ဒါအချက်အလက် ဖတ်မရပါ။"});}
 });
 
 app.get("/api/admin/orders",requireAdmin,async(_req,res)=>{
   try {
     if(!pool||!dbReady) return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
-    const result=await pool.query("SELECT order_code,customer,service,details,reference,status,created_at,updated_at,payment_method,payment_status,(payment_proof IS NOT NULL) AS has_payment_proof FROM pds_orders ORDER BY created_at DESC LIMIT 100");
+    const result=await pool.query("SELECT order_code,customer,service,details,reference,status,created_at,updated_at,payment_method,payment_status,(payment_proof IS NOT NULL) AS has_payment_proof,(result_data IS NOT NULL) AS has_result FROM pds_orders ORDER BY created_at DESC LIMIT 100");
     res.json({ok:true,orders:result.rows});
   } catch(e) { console.error(e.message); res.status(500).json({error:"Orders မရရှိပါ။"}); }
+});
+
+app.post("/api/admin/orders/:code/upload-result",requireAdmin,async(req,res)=>{
+  try{
+    if(!pool||!dbReady)return res.status(503).json({error:"Database မချိတ်ဆက်ရသေးပါ။"});
+    const code=String(req.params.code||"").slice(0,40);
+    const {fileData,fileName}=req.body||{};
+    if(typeof fileData!=="string"||fileData.length>5900000)return res.status(400).json({error:"ဖိုင်အရွယ်အစား 4MB အောက်ကို ရွေးပါ။"});
+    const match=fileData.match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+    if(!match)return res.status(400).json({error:"JPG, PNG, WEBP သို့မဟုတ် PDF ဖိုင်ကိုသာ တင်နိုင်ပါတယ်။"});
+    if(Buffer.from(match[2],"base64").length>4*1024*1024)return res.status(400).json({error:"ဖိုင်အရွယ်အစား 4MB အောက်ကို ရွေးပါ။"});
+    const cleanName=String(fileName||"PDS-design").replace(/[^a-zA-Z0-9._-]/g,"_").slice(0,160)||"PDS-design";
+    const exists=await pool.query("SELECT order_code FROM pds_orders WHERE order_code=$1",[code]);
+    if(!exists.rowCount)return res.status(404).json({error:"Order မတွေ့ပါ။"});
+    await pool.query("ALTER TABLE pds_orders ADD COLUMN IF NOT EXISTS result_filename VARCHAR(180)");
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_filename=$3,result_updated_at=NOW(),status='Completed',updated_at=NOW() WHERE order_code=$4",[match[2],match[1],cleanName,code]);
+    res.json({ok:true,savedForCustomer:true,status:"Completed",fileName:cleanName,mimeType:match[1]});
+  }catch(e){console.error("Manual design upload failed:",e.message);res.status(500).json({error:"Design ဖိုင်ကို သိမ်းဆည်းမရပါ။"});}
 });
 
 app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{

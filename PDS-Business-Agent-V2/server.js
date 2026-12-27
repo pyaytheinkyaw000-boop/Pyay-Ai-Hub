@@ -49,7 +49,10 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="flu
       const raw=await response.text();
       let data;try{data=JSON.parse(raw)}catch{data=null;}
       const imageData=data?.result?.image;
-      if(response.ok&&data?.success!==false&&typeof imageData==="string"&&imageData)return {imageData,model:config.name};
+      if(response.ok&&data?.success!==false&&typeof imageData==="string"&&imageData){
+        const mimeType=imageData.startsWith("/9j/")?"image/jpeg":imageData.startsWith("UklGR")?"image/webp":"image/png";
+        return {imageData,mimeType,model:config.name};
+      }
       const errors=JSON.stringify(data?.errors||data?.messages||{}).slice(0,240);
       const safeDetail=(errors||raw.slice(0,160)).replace(/Bearer\s+[^\s"]+/gi,"Bearer [hidden]").slice(0,240);
       console.error("Cloudflare model attempt failed",config.name,response.status,safeDetail);
@@ -74,8 +77,6 @@ function isDailyQuotaExhausted(error) {
   const attempts=Array.isArray(error?.attempts)?error.attempts:[];
   return attempts.length>0 && attempts.every(item=>Number(item.status)===429 && Number(item.code)===4006);
 }
-function isPollinationsUnavailable(error) {
-  return Number(error?.status)===503 && /Pollinations/i.test(String(error?.message||""));
 }
 
 async function runImageWithFreeFallback({accountId,apiToken,prompt,preferredModel="flux2-dev",referenceData=null}) {
@@ -322,11 +323,10 @@ app.post("/api/admin/orders/:code/generate-logo",requireAdmin,async(req,res)=>{
     ].filter(Boolean).join("\n\n");
     const generated=await runImageWithFreeFallback({accountId,apiToken,prompt,preferredModel:chosen});
     const imageData=generated.imageData;
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/jpeg","Waiting for Review",code]);
-    res.json({ok:true,imageData,mimeType:generated.mimeType||"image/jpeg",model:generated.model,savedForCustomer:true});
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/png","Waiting for Review",code]);
+    res.json({ok:true,imageData,mimeType:generated.mimeType||"image/png",model:generated.model,savedForCustomer:true});
   } catch(e) {
     console.error("Logo generation failed:",e?.message||e);
-    if(isPollinationsUnavailable(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,provider:"Pollinations",providerStatus:503,error:"Pollinations ဝန်ဆောင်မှု ယာယီမရနိုင်ပါ (HTTP 503)။ Order ကို Waiting for AI အဖြစ် သိမ်းထားပါတယ်။ ခဏစောင့်ပြီး Admin က ပြန် Generate လုပ်ပါ။"});}
     if(isDailyQuotaExhausted(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}
     const msg=e?.name==="TimeoutError"?"AI က အချိန်ကြာနေပါတယ်။ နောက်တစ်ကြိမ် ပြန်စမ်းပါ။":"Logo ဖန်တီးရာမှာ Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။";
     res.status(e?.status||500).json({error:e?.message||msg,modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});
@@ -361,7 +361,6 @@ app.post("/api/admin/orders/:code/generate-design",requireAdmin,async(req,res)=>
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/jpeg","Waiting for Review",code]);
     res.json({ok:true,imageData,mimeType:generated.mimeType||"image/jpeg",model:generated.model,designType:kind,savedForCustomer:true});
-  }catch(e){console.error("Design generation failed:",e?.message||e);if(isPollinationsUnavailable(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,provider:"Pollinations",providerStatus:503,error:"Pollinations ဝန်ဆောင်မှု ယာယီမရနိုင်ပါ (HTTP 503)။ Order ကို Waiting for AI အဖြစ် သိမ်းထားပါတယ်။ ခဏစောင့်ပြီး Admin က ပြန် Generate လုပ်ပါ။"});}if(isDailyQuotaExhausted(e)){await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",String(req.params.code||"").slice(0,40)]);return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});}res.status(e?.status||500).json({error:e?.message||(e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"AI Design Server ချိတ်ဆက်မှုအမှား ဖြစ်နေပါတယ်။"),modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});}
 });
 
 
@@ -397,8 +396,8 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,re
     ].filter(Boolean).join("\n\n");
     const generated=await runCloudflareImage({accountId,apiToken,prompt:editPrompt,preferredModel:"klein-9b",referenceData:order.photo_data});
     const imageData=generated.imageData;
-    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
-    res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});
+    await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,generated.mimeType||"image/png","Waiting for Review",code]);
+    res.json({ok:true,imageData,mimeType:generated.mimeType||"image/png",model:generated.model,savedForCustomer:true});
   }catch(e){
     console.error("Photo edit failed:",e?.message||e);
     if(isDailyQuotaExhausted(e)){

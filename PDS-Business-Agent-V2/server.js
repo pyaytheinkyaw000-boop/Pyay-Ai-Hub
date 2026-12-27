@@ -21,10 +21,11 @@ const limiter = rateLimit({windowMs:60000,limit:8,standardHeaders:"draft-8",lega
 const orderLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:"draft-8",legacyHeaders:false});
 
 async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="flux2-dev",referenceData=null}) {
+  // Cloudflare-hosted FLUX models only. Klein 9B always runs at 4 steps.
+  // Exclude Leonardo Lucid Origin because it has separate metered pricing.
   const models={
     "flux2-dev":{id:"@cf/black-forest-labs/flux-2-dev",name:"FLUX.2 Dev",kind:"multipart"},
-    "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"},
-    "lucid-origin":{id:"@cf/leonardo/lucid-origin",name:"Leonardo Lucid Origin",kind:"json"}
+    "klein-9b":{id:"@cf/black-forest-labs/flux-2-klein-9b",name:"FLUX.2 Klein 9B",kind:"multipart"}
   };
   if(!models[preferredModel]) throw Object.assign(new Error("AI Model ရွေးချယ်မှု မမှန်ပါ။"),{status:400});
   const referenceMatch=typeof referenceData==="string"?referenceData.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/):null;
@@ -41,8 +42,7 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="flu
       if(referenceMatch)form.append("input_image_0",new Blob([Buffer.from(referenceMatch[2],"base64")],{type:referenceMatch[1]}),"customer-reference");
       options={method:"POST",headers:{Authorization:"Bearer "+apiToken},body:form,signal:AbortSignal.timeout(120000)};
     }else{
-      const input=key==="lucid-origin"?{prompt,width:1024,height:1024,num_steps:20,guidance:4.5}:{prompt,steps:4};
-      options={method:"POST",headers:{Authorization:"Bearer "+apiToken,"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(120000)};
+      throw Object.assign(new Error("AI Model configuration မမှန်ပါ။"),{status:500});
     }
     try{
       const response=await fetch(url,options);
@@ -58,7 +58,7 @@ async function runCloudflareImage({accountId,apiToken,prompt,preferredModel="flu
       attempts.push(diagnostic);
       // Daily free quota is account-wide; trying other models cannot restore it.
       if(response.status===429&&errorCode===4006) break;
-      const retryable=response.status===429||response.status>=500||errorCode===3040;
+      const retryable=response.status===400||response.status===404||response.status===422||response.status===429||response.status>=500||errorCode===3040;
       if(response.status===401||response.status===403)throw Object.assign(new Error("Cloudflare API Token သို့မဟုတ် Model permission ကို စစ်ဆေးပါ။"),{status:response.status,attempts});
       if(!retryable)throw Object.assign(new Error("AI Model က ပုံမထုတ်ပေးနိုင်ပါ။ Prompt သို့မဟုတ် ပုံကို စစ်ပြီး ပြန်စမ်းပါ။"),{status:response.status,attempts});
     }catch(e){
@@ -85,7 +85,7 @@ async function runImageWithFreeFallback({accountId,apiToken,prompt,preferredMode
 
 function selectedStyleFromDetails(details) {
   const text=String(details||"");
-  const match=text.match(/(?:^|\\n)Design Style:\\s*([^\\r\\n]{1,100})/i);
+  const match=text.match(/(?:^|\n)Design Style:\s*([^\r\n]{1,100})/i);
   const raw=String(match?.[1]||"").trim();
   const allowed=[
     "Minimalist / ရိုးရှင်းသန့်ရှင်း","Modern Geometric / ခေတ်မီဂျီဩမေတြီ","Luxury / အဆင့်မြင့်ဇိမ်ခံ","Vintage Badge / Classic တံဆိပ်","Mascot / Character","Tech Futuristic / နည်းပညာဆန်","Handwritten / လက်ရေးပုံစံ",
@@ -395,7 +395,7 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,re
       selectedStyle?stylePromptGuide(selectedStyle):"",
       "Instructions: "+prompt
     ].filter(Boolean).join("\n\n");
-    const generated=await runCloudflareImage({accountId,apiToken,prompt:editPrompt,preferredModel:"klein-4b",referenceData:order.photo_data});
+    const generated=await runCloudflareImage({accountId,apiToken,prompt:editPrompt,preferredModel:"klein-9b",referenceData:order.photo_data});
     const imageData=generated.imageData;
     await pool.query("UPDATE pds_orders SET result_data=$1,result_mime=$2,result_updated_at=NOW(),status=$3,updated_at=NOW() WHERE order_code=$4",[imageData,"image/jpeg","Waiting for Review",code]);
     res.json({ok:true,imageData,mimeType:"image/jpeg",model:generated.model,savedForCustomer:true});
@@ -403,7 +403,7 @@ app.post("/api/admin/orders/:code/generate-photo-edit",requireAdmin,async(req,re
     console.error("Photo edit failed:",e?.message||e);
     if(isDailyQuotaExhausted(e)){
       await pool.query("UPDATE pds_orders SET status=$1,updated_at=NOW() WHERE order_code=$2",["Waiting for AI",code]);
-      return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Order ကို Database ထဲမှာ သိမ်းထားပါတယ်။ Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်ပေးနိုင်ပါတယ်။"});
+      return res.status(202).json({ok:true,queued:true,error:"Cloudflare ရဲ့ ဒီနေ့ Free Quota ပြည့်နေပါတယ်။ Model ပြောင်းခြင်းဖြင့် Quota မတိုးနိုင်ပါ။ Order ကို သိမ်းထားပြီး Quota ပြန်ရတဲ့အခါ Admin က ပြန် Generate လုပ်နိုင်ပါတယ်။"});
     }
     const msg=e?.name==="TimeoutError"?"AI အချိန်ကြာနေပါတယ်။ နောက်မှပြန်စမ်းပါ။":"Photo Edit Server အမှားဖြစ်နေပါတယ်။";
     res.status(e?.status||500).json({error:e?.message||msg,modelDiagnostics:Array.isArray(e?.attempts)?e.attempts:[]});

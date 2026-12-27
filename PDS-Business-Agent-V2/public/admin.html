@@ -42,13 +42,12 @@ fetch("/api/admin/orders/"+encodeURIComponent(o.order_code)+"/photo",{headers:{"
 if(!/photo editing/i.test(o.service)){
  const tools=document.createElement("section");tools.className="logo-tools";
  const title=document.createElement("b");title.textContent="AI Design Generator · "+o.service;
- const note=document.createElement("p");note.className="small";note.textContent="အရည်အသွေးကို ဦးစားပေးပြီး FLUX.2 Dev ကို ပထမဦးစားပေး အသုံးပြုပါမယ်။ အစားထိုးအဖြစ် FLUX.2 Klein 9B နှင့် Leonardo Lucid Origin ကို စမ်းပါမယ်။ Cloudflare Model များသည် နေ့စဉ် Free Quota တူညီစွာ မျှဝေသုံးစွဲကြသောကြောင့် Quota ပြည့်ပါက ပြန်ရသည်အထိ စောင့်ရပါမယ်။ AI ပုံထဲက စာသားနှင့် အသေးစိတ်များကို Customer မပို့မီ Admin က စစ်ဆေးပါ။";
+ const note=document.createElement("p");note.className="small";note.textContent="FLUX.2 Dev ကို ပထမဦးစားပေး၊ FLUX.2 Klein 9B ကို အစားထိုးအဖြစ် အသုံးပြုပါမယ်။ Cloudflare Free Quota ကန့်သတ်ထားပြီး Model ပြောင်းခြင်းဖြင့် Quota မတိုးနိုင်ပါ။ Quota ပြည့်ပါက ပြန်ရသည်အထိ စောင့်ပါ။ AI ပုံထဲက စာသားနှင့် အသေးစိတ်များကို Customer မပို့မီ Admin က စစ်ဆေးပါ။";
  const modelSelect=document.createElement("select");
  modelSelect.setAttribute("aria-label","AI Model ရွေးချယ်ရန်");
  [
-  ["flux2-dev","FLUX.2 Dev · Main / အသေးစိတ်ဖန်တီးမှု"],
-  ["klein-9b","FLUX.2 Klein 9B · အစားထိုး Model"],
-  ["lucid-origin","Leonardo Lucid Origin · Graphic Design"]
+  ["flux2-dev","FLUX.2 Dev · Main"],
+  ["klein-9b","FLUX.2 Klein 9B · Backup"]
  ].forEach(([value,label])=>{const option=document.createElement("option");option.value=value;option.textContent=label;modelSelect.append(option)});
  const gen=document.createElement("button");gen.type="button";gen.textContent="✨ Generate Design";
  const status=document.createElement("div");status.className="hint";status.style.whiteSpace="pre-wrap";status.setAttribute("role","status");
